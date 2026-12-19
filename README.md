@@ -32,6 +32,8 @@ npm run setup:auth
 
 Copy `.env.example` to `.env.local` and paste the generated `OWNER_EMAIL`, `OWNER_PASSWORD_HASH`, `AUTH_SECRET`, and `CRON_SECRET`, along with your Supabase credentials.
 
+![Kasvyn Dashboard Preview](./docs/dashboard-preview.png)
+
 ### Configure Supabase Free Tier (No Credit Card Required)
 
 1. Create a free project at [supabase.com](https://supabase.com) (recommended region: **Singapore `ap-southeast-1`**).
