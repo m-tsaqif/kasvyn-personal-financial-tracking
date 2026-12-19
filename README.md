@@ -4,6 +4,8 @@
 
 Private, mobile-friendly personal financial tracking application built with **Next.js 15 (App Router)**, **Supabase Free Tier (PostgreSQL + Private Storage)**, **Single-Owner Authentication**, **Google Drive Inbox Daily Sync**, **Gemini Grounded Receipt/PDF Extraction**, and multi-platform packaging for **Web (Vercel Hobby Free)**, **Windows Desktop (`.exe`)**, and **Android Mobile (`.apk`)**.
 
+![Kasvyn Dashboard Preview](./docs/dashboard-preview.png)
+
 ---
 
 ## Architecture Highlights
@@ -31,8 +33,6 @@ npm run setup:auth
 ```
 
 Copy `.env.example` to `.env.local` and paste the generated `OWNER_EMAIL`, `OWNER_PASSWORD_HASH`, `AUTH_SECRET`, and `CRON_SECRET`, along with your Supabase credentials.
-
-![Kasvyn Dashboard Preview](./docs/dashboard-preview.png)
 
 ### Configure Supabase Free Tier (No Credit Card Required)
 
