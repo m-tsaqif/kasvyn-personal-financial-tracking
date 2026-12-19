@@ -224,12 +224,19 @@ export async function PUT(request: Request) {
       for (const item of body.netWorthItems) {
         const name = typeof item?.name === "string" ? item.name.trim() : "";
         const type = item?.type === "liability" ? "liability" : item?.type === "asset" ? "asset" : null;
-        const category =
-          typeof item?.category === "string" && item.category.trim()
-            ? item.category.trim()
+        const account =
+          typeof item?.account === "string" && item.account.trim()
+            ? item.account.trim()
+            : typeof item?.category === "string" && item.category.trim()
+              ? item.category.trim()
+              : name;
+        const netWorthCategory =
+          typeof item?.netWorthCategory === "string" &&
+          item.netWorthCategory.trim()
+            ? item.netWorthCategory.trim()
             : type === "liability"
               ? "Other Liabilities"
-              : "Other Assets";
+              : "Bank & Savings";
         const amount = Number(item?.amount);
 
         if (!name || !type || !Number.isFinite(amount) || amount < 0) {
@@ -253,7 +260,9 @@ export async function PUT(request: Request) {
               : crypto.randomUUID(),
           name,
           type,
-          category,
+          category: account,
+          account,
+          netWorthCategory,
           amount: rounded,
           note:
             typeof item.note === "string" && item.note.trim()
@@ -272,6 +281,28 @@ export async function PUT(request: Request) {
       if (body.netWorthConfigured === undefined) {
         settingsUpdates.netWorthConfigured = cleanItems.length > 0;
       }
+    }
+
+    if (body.netWorthAssetCategories !== undefined) {
+      if (!Array.isArray(body.netWorthAssetCategories)) {
+        return NextResponse.json(
+          { error: "netWorthAssetCategories must be an array." },
+          { status: 400 }
+        );
+      }
+      settingsUpdates.netWorthAssetCategories =
+        normalizeStringListCaseInsensitive(body.netWorthAssetCategories);
+    }
+
+    if (body.netWorthLiabilityCategories !== undefined) {
+      if (!Array.isArray(body.netWorthLiabilityCategories)) {
+        return NextResponse.json(
+          { error: "netWorthLiabilityCategories must be an array." },
+          { status: 400 }
+        );
+      }
+      settingsUpdates.netWorthLiabilityCategories =
+        normalizeStringListCaseInsensitive(body.netWorthLiabilityCategories);
     }
 
     if (body.assetsTotal !== undefined) {

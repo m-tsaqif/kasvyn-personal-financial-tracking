@@ -47,7 +47,9 @@ export interface NetWorthItem {
   id: string;
   name: string;
   type: NetWorthItemType;
-  category: string;
+  category: string; // Legacy / account fallback
+  account?: string | null; // Managed account name (e.g. Cash, BCA)
+  netWorthCategory?: string | null; // Asset/liability category (e.g. Cash, Bank & Savings, Investments)
   amount: number;
   note?: string | null;
 }
@@ -233,6 +235,8 @@ export interface KasvynSettings {
   liabilitiesTotal: number;
   netWorthConfigured: boolean;
   netWorthItems: NetWorthItem[];
+  netWorthAssetCategories: string[];
+  netWorthLiabilityCategories: string[];
   selectedPeriod: PeriodKey;
   currency: CurrencyCode;
   timezone: string;
@@ -267,6 +271,8 @@ export interface PreferencesUpdatePayload {
   liabilitiesTotal?: number;
   netWorthConfigured?: boolean;
   netWorthItems?: NetWorthItem[];
+  netWorthAssetCategories?: string[];
+  netWorthLiabilityCategories?: string[];
   selectedPeriod?: PeriodKey;
   currency?: CurrencyCode;
   timezone?: string;

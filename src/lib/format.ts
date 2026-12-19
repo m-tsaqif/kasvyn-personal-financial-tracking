@@ -1,5 +1,7 @@
 import {
+  ASSET_CATEGORIES,
   CURRENCY_OPTIONS,
+  LIABILITY_CATEGORIES,
   type CurrencyCode,
   type NetWorthItem,
   type PeriodKey,
@@ -415,34 +417,104 @@ export interface NetWorthBreakdown {
   assetsTotal: number;
   liabilitiesTotal: number;
   netWorth: number;
+  assetsByAccount: NetWorthCategorySlice[];
+  liabilitiesByAccount: NetWorthCategorySlice[];
   assetsByCategory: NetWorthCategorySlice[];
   liabilitiesByCategory: NetWorthCategorySlice[];
+}
+
+export function resolveNetWorthItemAccount(item: NetWorthItem): string {
+  const acc = item.account?.trim();
+  if (acc) return acc;
+  const cat = item.category?.trim();
+  if (cat) return cat;
+  return item.name?.trim() || "Unassigned";
+}
+
+export function resolveNetWorthItemCategory(item: NetWorthItem): string {
+  const explicit = item.netWorthCategory?.trim();
+  if (explicit) return explicit;
+
+  const fallbackPool =
+    item.type === "liability" ? LIABILITY_CATEGORIES : ASSET_CATEGORIES;
+  const rawCat = item.category?.trim() || "";
+  const matched = fallbackPool.find(
+    (c) => c.toLowerCase() === rawCat.toLowerCase()
+  );
+  if (matched) return matched;
+
+  const lower = `${rawCat} ${item.name ?? ""}`.toLowerCase();
+  if (item.type === "liability") {
+    if (lower.includes("card") || lower.includes("visa") || lower.includes("master")) {
+      return "Credit Card";
+    }
+    if (lower.includes("loan") || lower.includes("kpr") || lower.includes("cicilan")) {
+      return "Loans & Installments";
+    }
+    return "Other Liabilities";
+  }
+
+  if (lower.includes("cash") || lower.includes("tunai") || lower.includes("dompet")) {
+    return "Cash";
+  }
+  if (
+    lower.includes("invest") ||
+    lower.includes("saham") ||
+    lower.includes("reksa") ||
+    lower.includes("bibit") ||
+    lower.includes("gold") ||
+    lower.includes("emas") ||
+    lower.includes("crypto")
+  ) {
+    return "Investments";
+  }
+  if (
+    lower.includes("property") ||
+    lower.includes("house") ||
+    lower.includes("car") ||
+    lower.includes("motor") ||
+    lower.includes("rumah")
+  ) {
+    return "Property & Vehicles";
+  }
+  return "Bank & Savings";
 }
 
 export function computeNetWorthBreakdown(
   items: NetWorthItem[]
 ): NetWorthBreakdown {
-  const assetGroups = new Map<string, { amount: number; count: number }>();
-  const liabilityGroups = new Map<string, { amount: number; count: number }>();
+  const assetAccounts = new Map<string, { amount: number; count: number }>();
+  const liabilityAccounts = new Map<string, { amount: number; count: number }>();
+  const assetCategories = new Map<string, { amount: number; count: number }>();
+  const liabilityCategories = new Map<string, { amount: number; count: number }>();
   let assetsTotal = 0;
   let liabilitiesTotal = 0;
+
+  const addTo = (
+    map: Map<string, { amount: number; count: number }>,
+    key: string,
+    amt: number
+  ) => {
+    const cur = map.get(key) ?? { amount: 0, count: 0 };
+    cur.amount += amt;
+    cur.count += 1;
+    map.set(key, cur);
+  };
 
   for (const item of items) {
     const amt = Number(item.amount);
     if (!Number.isFinite(amt) || amt < 0) continue;
-    const cat = item.category?.trim() || (item.type === "liability" ? "Other Liabilities" : "Other Assets");
+    const accKey = resolveNetWorthItemAccount(item);
+    const catKey = resolveNetWorthItemCategory(item);
+
     if (item.type === "liability") {
       liabilitiesTotal += amt;
-      const cur = liabilityGroups.get(cat) ?? { amount: 0, count: 0 };
-      cur.amount += amt;
-      cur.count += 1;
-      liabilityGroups.set(cat, cur);
+      addTo(liabilityAccounts, accKey, amt);
+      addTo(liabilityCategories, catKey, amt);
     } else {
       assetsTotal += amt;
-      const cur = assetGroups.get(cat) ?? { amount: 0, count: 0 };
-      cur.amount += amt;
-      cur.count += 1;
-      assetGroups.set(cat, cur);
+      addTo(assetAccounts, accKey, amt);
+      addTo(assetCategories, catKey, amt);
     }
   }
 
@@ -468,7 +540,9 @@ export function computeNetWorthBreakdown(
     assetsTotal: roundedAssets,
     liabilitiesTotal: roundedLiabilities,
     netWorth: Math.round((roundedAssets - roundedLiabilities) * 100) / 100,
-    assetsByCategory: toSlices(assetGroups, roundedAssets),
-    liabilitiesByCategory: toSlices(liabilityGroups, roundedLiabilities),
+    assetsByAccount: toSlices(assetAccounts, roundedAssets),
+    liabilitiesByAccount: toSlices(liabilityAccounts, roundedLiabilities),
+    assetsByCategory: toSlices(assetCategories, roundedAssets),
+    liabilitiesByCategory: toSlices(liabilityCategories, roundedLiabilities),
   };
 }

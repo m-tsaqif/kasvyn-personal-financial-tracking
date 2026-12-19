@@ -63,6 +63,15 @@ const ASSET_DONUT_COLORS = [
   "#7C3AED",
 ];
 
+const CATEGORY_DONUT_COLORS = [
+  "#0891B2",
+  "#6558D3",
+  "#15803D",
+  "#D97706",
+  "#2563EB",
+  "#9333EA",
+];
+
 const LIABILITY_DONUT_COLORS = [
   "#EA580C",
   "#DC2626",
@@ -72,7 +81,12 @@ const LIABILITY_DONUT_COLORS = [
 
 export function DashboardView() {
   const { state, detected, openAddEntry, openImport } = useKasvyn();
-  const [nwChartTab, setNwChartTab] = useState<"asset" | "liability">("asset");
+  const [nwAccountTab, setNwAccountTab] = useState<"asset" | "liability">(
+    "asset"
+  );
+  const [nwCategoryTab, setNwCategoryTab] = useState<"asset" | "liability">(
+    "asset"
+  );
 
   const settings = state!.settings;
   const transactions = state!.transactions;
@@ -159,22 +173,45 @@ export function DashboardView() {
     [settings.netWorthItems]
   );
 
-  const hasAssetSlices = netWorthBreakdown.assetsByCategory.length > 0;
-  const hasLiabilitySlices = netWorthBreakdown.liabilitiesByCategory.length > 0;
-  const effectiveNwTab: "asset" | "liability" =
-    nwChartTab === "liability" && hasLiabilitySlices
+  const hasAccountAssets = netWorthBreakdown.assetsByAccount.length > 0;
+  const hasAccountLiabilities =
+    netWorthBreakdown.liabilitiesByAccount.length > 0;
+  const effectiveAccountTab: "asset" | "liability" =
+    nwAccountTab === "liability" && hasAccountLiabilities
       ? "liability"
-      : hasAssetSlices
+      : hasAccountAssets
         ? "asset"
-        : hasLiabilitySlices
+        : hasAccountLiabilities
           ? "liability"
           : "asset";
-  const activeNwSlices =
-    effectiveNwTab === "liability"
+  const activeAccountSlices =
+    effectiveAccountTab === "liability"
+      ? netWorthBreakdown.liabilitiesByAccount
+      : netWorthBreakdown.assetsByAccount;
+  const activeAccountColors =
+    effectiveAccountTab === "liability"
+      ? LIABILITY_DONUT_COLORS
+      : ASSET_DONUT_COLORS;
+
+  const hasCategoryAssets = netWorthBreakdown.assetsByCategory.length > 0;
+  const hasCategoryLiabilities =
+    netWorthBreakdown.liabilitiesByCategory.length > 0;
+  const effectiveCategoryTab: "asset" | "liability" =
+    nwCategoryTab === "liability" && hasCategoryLiabilities
+      ? "liability"
+      : hasCategoryAssets
+        ? "asset"
+        : hasCategoryLiabilities
+          ? "liability"
+          : "asset";
+  const activeCategorySlices =
+    effectiveCategoryTab === "liability"
       ? netWorthBreakdown.liabilitiesByCategory
       : netWorthBreakdown.assetsByCategory;
-  const activeNwColors =
-    effectiveNwTab === "liability" ? LIABILITY_DONUT_COLORS : ASSET_DONUT_COLORS;
+  const activeCategoryColors =
+    effectiveCategoryTab === "liability"
+      ? LIABILITY_DONUT_COLORS
+      : CATEGORY_DONUT_COLORS;
 
   const netWorth = settings.assetsTotal - settings.liabilitiesTotal;
 
@@ -555,180 +592,298 @@ export function DashboardView() {
         </div>
       </section>
 
-      {/* Net Worth by Account Donut Chart Section */}
-      <section aria-label="Net worth by account" className="ledger-card p-5">
-        <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div>
-            <h2 className="text-base font-semibold text-[#111827]">
-              Net worth by account
-            </h2>
-            <p className="text-xs text-[#6B7280]">
-              Allocation of your saved balances across your managed accounts
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {hasAssetSlices && hasLiabilitySlices && (
-              <div
-                role="tablist"
-                aria-label="Net worth breakdown view"
-                className="inline-flex rounded-[10px] bg-[#F3F4F8] p-1 text-xs font-semibold"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={effectiveNwTab === "asset"}
-                  onClick={() => setNwChartTab("asset")}
-                  className={`min-h-[34px] rounded-[8px] px-3 transition ${
-                    effectiveNwTab === "asset"
-                      ? "bg-white text-[#15803D] shadow-sm"
-                      : "text-[#4B5563] hover:text-[#111827]"
-                  }`}
-                >
-                  Assets
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={effectiveNwTab === "liability"}
-                  onClick={() => setNwChartTab("liability")}
-                  className={`min-h-[34px] rounded-[8px] px-3 transition ${
-                    effectiveNwTab === "liability"
-                      ? "bg-white text-[#C2410C] shadow-sm"
-                      : "text-[#4B5563] hover:text-[#111827]"
-                  }`}
-                >
-                  Liabilities
-                </button>
-              </div>
-            )}
-
-            <Link
-              href="/settings#net-worth"
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[10px] border border-[#E6E8F0] bg-white px-3 text-xs font-semibold text-[#6558D3] transition hover:bg-[#F6F7FB]"
-            >
-              <Settings className="h-3.5 w-3.5" />
-              Manage balances
-            </Link>
-          </div>
-        </div>
-
-        {activeNwSlices.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-[12px] border border-dashed border-[#D8DCE8] bg-[#F9FAFD] p-6 text-center">
-            <p className="text-sm font-medium text-[#4B5563]">
-              {settings.netWorthConfigured
-                ? "Your net worth is currently stored as a single total without a managed account breakdown."
-                : "Assign balances to your managed accounts in Settings to see your net worth by account."}
-            </p>
-            <Link
-              href="/settings#net-worth"
-              className="ledger-btn-primary mt-4 text-xs"
-            >
-              <Settings className="h-4 w-4" />
-              {settings.netWorthConfigured
-                ? "Add account breakdown in Settings"
-                : "Set up Net Worth in Settings"}
-            </Link>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 items-center gap-6 md:grid-cols-12">
-            {/* Donut Chart */}
-            <div className="h-[220px] w-full md:col-span-5">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={activeNwSlices}
-                    dataKey="amount"
-                    nameKey="category"
-                    innerRadius={58}
-                    outerRadius={88}
-                    paddingAngle={2}
-                  >
-                    {activeNwSlices.map((slice, idx) => (
-                      <Cell
-                        key={slice.category}
-                        fill={activeNwColors[idx % activeNwColors.length]}
-                      />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    formatter={(val) => formatCurrency(Number(val), currency)}
-                    contentStyle={{
-                      borderRadius: "12px",
-                      border: "1px solid #E6E8F0",
-                      fontSize: "13px",
-                    }}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
+      {/* Net Worth Breakdown Row: By Account & By Category Donut Charts */}
+      <section
+        aria-label="Net worth breakdowns"
+        className="grid grid-cols-1 gap-5 xl:grid-cols-2"
+      >
+        {/* Card 1: Net Worth by Account */}
+        <div className="ledger-card flex flex-col justify-between p-5">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold text-[#111827]">
+                Net worth by account
+              </h2>
+              <p className="text-xs text-[#6B7280]">
+                Allocation across your managed accounts
+              </p>
             </div>
 
-            {/* Category Breakdown Legend + Totals */}
-            <div className="space-y-4 md:col-span-7">
-              <div className="grid grid-cols-3 gap-2.5 rounded-[12px] bg-[#F9FAFD] p-3 text-xs">
-                <div>
-                  <span className="text-[#6B7280]">Assets</span>
-                  <p className="mt-0.5 font-bold text-[#15803D] tabular-nums">
-                    {formatCurrency(netWorthBreakdown.assetsTotal, currency)}
-                  </p>
+            <div className="flex shrink-0 items-center gap-2">
+              {hasAccountAssets && hasAccountLiabilities && (
+                <div
+                  role="tablist"
+                  aria-label="Net worth by account view"
+                  className="inline-flex rounded-[10px] bg-[#F3F4F8] p-1 text-xs font-semibold"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveAccountTab === "asset"}
+                    onClick={() => setNwAccountTab("asset")}
+                    className={`min-h-[32px] rounded-[8px] px-2.5 transition ${
+                      effectiveAccountTab === "asset"
+                        ? "bg-white text-[#15803D] shadow-sm"
+                        : "text-[#4B5563] hover:text-[#111827]"
+                    }`}
+                  >
+                    Assets
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveAccountTab === "liability"}
+                    onClick={() => setNwAccountTab("liability")}
+                    className={`min-h-[32px] rounded-[8px] px-2.5 transition ${
+                      effectiveAccountTab === "liability"
+                        ? "bg-white text-[#C2410C] shadow-sm"
+                        : "text-[#4B5563] hover:text-[#111827]"
+                    }`}
+                  >
+                    Liabilities
+                  </button>
                 </div>
-                <div>
-                  <span className="text-[#6B7280]">Liabilities</span>
-                  <p className="mt-0.5 font-bold text-[#C2410C] tabular-nums">
-                    {formatCurrency(
-                      netWorthBreakdown.liabilitiesTotal,
-                      currency
-                    )}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-[#6B7280]">Net worth</span>
-                  <p className="mt-0.5 font-bold text-[#111827] tabular-nums">
-                    {formatCurrency(netWorthBreakdown.netWorth, currency)}
-                  </p>
-                </div>
+              )}
+
+              <Link
+                href="/settings#net-worth"
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-[10px] border border-[#E6E8F0] bg-white px-2.5 text-xs font-semibold text-[#6558D3] transition hover:bg-[#F6F7FB]"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                Manage
+              </Link>
+            </div>
+          </div>
+
+          {activeAccountSlices.length === 0 ? (
+            <div className="flex min-h-[220px] flex-col items-center justify-center rounded-[12px] border border-dashed border-[#D8DCE8] bg-[#F9FAFD] p-6 text-center">
+              <p className="text-sm font-medium text-[#4B5563]">
+                {settings.netWorthConfigured
+                  ? "Net worth is stored as a single total without an account breakdown."
+                  : "Assign balances to your managed accounts in Settings to see Net worth by account."}
+              </p>
+              <Link
+                href="/settings#net-worth"
+                className="ledger-btn-primary mt-4 text-xs"
+              >
+                <Settings className="h-4 w-4" />
+                Set up in Settings
+              </Link>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 items-center gap-4 sm:grid-cols-2">
+              <div className="h-[210px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={activeAccountSlices}
+                      dataKey="amount"
+                      nameKey="category"
+                      innerRadius={56}
+                      outerRadius={84}
+                      paddingAngle={2}
+                    >
+                      {activeAccountSlices.map((slice, idx) => (
+                        <Cell
+                          key={slice.category}
+                          fill={
+                            activeAccountColors[idx % activeAccountColors.length]
+                          }
+                        />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      formatter={(val) => formatCurrency(Number(val), currency)}
+                      contentStyle={{
+                        borderRadius: "12px",
+                        border: "1px solid #E6E8F0",
+                        fontSize: "13px",
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
               </div>
 
               <ul
                 aria-label="Net worth account breakdown"
-                className="space-y-2.5 text-sm"
+                className="space-y-2.5 text-xs"
               >
-                {activeNwSlices.map((slice, idx) => (
+                {activeAccountSlices.map((slice, idx) => (
                   <li
                     key={slice.category}
-                    className="flex items-center justify-between gap-3"
+                    className="flex items-center justify-between gap-2"
                   >
-                    <span className="flex min-w-0 items-center gap-2.5">
+                    <span className="flex min-w-0 items-center gap-2">
                       <span
-                        className="h-3 w-3 shrink-0 rounded-full"
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
                         style={{
                           backgroundColor:
-                            activeNwColors[idx % activeNwColors.length],
+                            activeAccountColors[
+                              idx % activeAccountColors.length
+                            ],
                         }}
                       />
                       <span className="truncate font-medium text-[#111827]">
                         {slice.category}
                       </span>
-                      {slice.count > 1 && (
-                        <span className="shrink-0 text-xs text-[#6B7280]">
-                          ({slice.count} entries)
-                        </span>
-                      )}
                     </span>
-                    <span className="shrink-0 text-right tabular-nums">
+                    <span className="shrink-0 text-right tabular-nums text-[#4B5563]">
                       <strong className="text-[#111827]">
                         {formatCurrency(slice.amount, currency)}
                       </strong>{" "}
-                      <span className="text-xs text-[#6B7280]">
-                        ({slice.percentage.toFixed(1)}%)
-                      </span>
+                      ({slice.percentage.toFixed(1)}%)
                     </span>
                   </li>
                 ))}
               </ul>
             </div>
+          )}
+        </div>
+
+        {/* Card 2: Net Worth by Category */}
+        <div className="ledger-card flex flex-col justify-between p-5">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold text-[#111827]">
+                Net worth by category
+              </h2>
+              <p className="text-xs text-[#6B7280]">
+                Allocation by asset &amp; liability category
+              </p>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              {hasCategoryAssets && hasCategoryLiabilities && (
+                <div
+                  role="tablist"
+                  aria-label="Net worth by category view"
+                  className="inline-flex rounded-[10px] bg-[#F3F4F8] p-1 text-xs font-semibold"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveCategoryTab === "asset"}
+                    onClick={() => setNwCategoryTab("asset")}
+                    className={`min-h-[32px] rounded-[8px] px-2.5 transition ${
+                      effectiveCategoryTab === "asset"
+                        ? "bg-white text-[#15803D] shadow-sm"
+                        : "text-[#4B5563] hover:text-[#111827]"
+                    }`}
+                  >
+                    Assets
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveCategoryTab === "liability"}
+                    onClick={() => setNwCategoryTab("liability")}
+                    className={`min-h-[32px] rounded-[8px] px-2.5 transition ${
+                      effectiveCategoryTab === "liability"
+                        ? "bg-white text-[#C2410C] shadow-sm"
+                        : "text-[#4B5563] hover:text-[#111827]"
+                    }`}
+                  >
+                    Liabilities
+                  </button>
+                </div>
+              )}
+
+              <Link
+                href="/settings#net-worth"
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-[10px] border border-[#E6E8F0] bg-white px-2.5 text-xs font-semibold text-[#6558D3] transition hover:bg-[#F6F7FB]"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                Manage
+              </Link>
+            </div>
           </div>
-        )}
+
+          {activeCategorySlices.length === 0 ? (
+            <div className="flex min-h-[220px] flex-col items-center justify-center rounded-[12px] border border-dashed border-[#D8DCE8] bg-[#F9FAFD] p-6 text-center">
+              <p className="text-sm font-medium text-[#4B5563]">
+                {settings.netWorthConfigured
+                  ? "Net worth is stored as a single total without a category breakdown."
+                  : "Categorize your assets and liabilities in Settings to see Net worth by category."}
+              </p>
+              <Link
+                href="/settings#net-worth"
+                className="ledger-btn-primary mt-4 text-xs"
+              >
+                <Settings className="h-4 w-4" />
+                Set up in Settings
+              </Link>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 items-center gap-4 sm:grid-cols-2">
+              <div className="h-[210px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={activeCategorySlices}
+                      dataKey="amount"
+                      nameKey="category"
+                      innerRadius={56}
+                      outerRadius={84}
+                      paddingAngle={2}
+                    >
+                      {activeCategorySlices.map((slice, idx) => (
+                        <Cell
+                          key={slice.category}
+                          fill={
+                            activeCategoryColors[
+                              idx % activeCategoryColors.length
+                            ]
+                          }
+                        />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      formatter={(val) => formatCurrency(Number(val), currency)}
+                      contentStyle={{
+                        borderRadius: "12px",
+                        border: "1px solid #E6E8F0",
+                        fontSize: "13px",
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+
+              <ul
+                aria-label="Net worth category breakdown"
+                className="space-y-2.5 text-xs"
+              >
+                {activeCategorySlices.map((slice, idx) => (
+                  <li
+                    key={slice.category}
+                    className="flex items-center justify-between gap-2"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{
+                          backgroundColor:
+                            activeCategoryColors[
+                              idx % activeCategoryColors.length
+                            ],
+                        }}
+                      />
+                      <span className="truncate font-medium text-[#111827]">
+                        {slice.category}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right tabular-nums text-[#4B5563]">
+                      <strong className="text-[#111827]">
+                        {formatCurrency(slice.amount, currency)}
+                      </strong>{" "}
+                      ({slice.percentage.toFixed(1)}%)
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Bottom Row: Recent Activity + Insight + Coming Up */}

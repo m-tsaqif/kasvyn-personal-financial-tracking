@@ -3,6 +3,8 @@ import path from "path";
 import crypto from "crypto";
 import { Pool } from "pg";
 import {
+  ASSET_CATEGORIES,
+  LIABILITY_CATEGORIES,
   MAX_DOCUMENTS_RETURNED,
   MAX_PROCESSED_DRIVE_IDS,
   MAX_TRANSACTIONS_RETURNED,
@@ -81,6 +83,8 @@ export function buildEmptySettings(overrides?: {
     liabilitiesTotal: 0,
     netWorthConfigured: false,
     netWorthItems: [],
+    netWorthAssetCategories: [...ASSET_CATEGORIES],
+    netWorthLiabilityCategories: [...LIABILITY_CATEGORIES],
     selectedPeriod: "all-time",
     currency: defaultCurrency,
     timezone: defaultTimezone,
@@ -249,6 +253,14 @@ function decodeSettingsMap(rawMap: Record<string, unknown>): KasvynSettings {
     netWorthItems: Array.isArray(rawMap.netWorthItems)
       ? rawMap.netWorthItems
       : [],
+    netWorthAssetCategories: strArr(
+      rawMap.netWorthAssetCategories,
+      defaults.netWorthAssetCategories
+    ),
+    netWorthLiabilityCategories: strArr(
+      rawMap.netWorthLiabilityCategories,
+      defaults.netWorthLiabilityCategories
+    ),
     selectedPeriod,
     currency,
     timezone,

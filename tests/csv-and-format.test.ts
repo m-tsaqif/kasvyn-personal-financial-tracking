@@ -10,6 +10,8 @@ import {
   computePeriodMetrics,
   formatCurrency,
   getPeriodDateRange,
+  resolveNetWorthItemAccount,
+  resolveNetWorthItemCategory,
 } from "../src/lib/format";
 import {
   isAllowedInternalNavigation,
@@ -105,23 +107,121 @@ describe("format & period math", () => {
     expect(formatCurrency(150000, "IDR")).toContain("150.000");
   });
 
-  it("groups itemized net worth entries cleanly by asset and liability category", () => {
+  it("groups itemized net worth entries cleanly by both managed account and category", () => {
     const breakdown = computeNetWorthBreakdown([
-      { id: "1", name: "Wallet", type: "asset", category: "Cash", amount: 2000000 },
-      { id: "2", name: "Main Bank", type: "asset", category: "Bank & Savings", amount: 6000000 },
-      { id: "3", name: "Emergency Bank", type: "asset", category: "Bank & Savings", amount: 2000000 },
-      { id: "4", name: "Credit Card", type: "liability", category: "Credit Card", amount: 1500000 },
+      {
+        id: "1",
+        name: "Wallet",
+        type: "asset",
+        category: "Cash",
+        account: "Cash",
+        netWorthCategory: "Cash",
+        amount: 2000000,
+      },
+      {
+        id: "2",
+        name: "Main Checking",
+        type: "asset",
+        category: "BCA",
+        account: "BCA",
+        netWorthCategory: "Bank & Savings",
+        amount: 6000000,
+      },
+      {
+        id: "3",
+        name: "Emergency Fund",
+        type: "asset",
+        category: "Mandiri",
+        account: "Mandiri",
+        netWorthCategory: "Bank & Savings",
+        amount: 2000000,
+      },
+      {
+        id: "4",
+        name: "Card Statement",
+        type: "liability",
+        category: "BCA Card",
+        account: "BCA Card",
+        netWorthCategory: "Credit Card",
+        amount: 1500000,
+      },
     ]);
 
     expect(breakdown.assetsTotal).toBe(10000000);
     expect(breakdown.liabilitiesTotal).toBe(1500000);
     expect(breakdown.netWorth).toBe(8500000);
+    expect(breakdown.assetsByAccount).toEqual([
+      { category: "BCA", amount: 6000000, percentage: 60, count: 1 },
+      { category: "Cash", amount: 2000000, percentage: 20, count: 1 },
+      { category: "Mandiri", amount: 2000000, percentage: 20, count: 1 },
+    ]);
+    expect(breakdown.liabilitiesByAccount).toEqual([
+      { category: "BCA Card", amount: 1500000, percentage: 100, count: 1 },
+    ]);
     expect(breakdown.assetsByCategory).toEqual([
       { category: "Bank & Savings", amount: 8000000, percentage: 80, count: 2 },
       { category: "Cash", amount: 2000000, percentage: 20, count: 1 },
     ]);
     expect(breakdown.liabilitiesByCategory).toEqual([
       { category: "Credit Card", amount: 1500000, percentage: 100, count: 1 },
+    ]);
+  });
+
+  it("resolves account and net worth category gracefully for legacy items", () => {
+    const legacyBank = {
+      id: "l1",
+      name: "Daily Account",
+      type: "asset" as const,
+      category: "Bank Jago",
+      amount: 3000000,
+    };
+    const legacyCash = {
+      id: "l2",
+      name: "Wallet",
+      type: "asset" as const,
+      category: "Cash",
+      amount: 1000000,
+    };
+    const legacyInvest = {
+      id: "l3",
+      name: "Bibit RDPU",
+      type: "asset" as const,
+      category: "Bibit",
+      amount: 2000000,
+    };
+    const legacyCard = {
+      id: "l4",
+      name: "Visa Card",
+      type: "liability" as const,
+      category: "BCA Visa",
+      amount: 500000,
+    };
+
+    expect(resolveNetWorthItemAccount(legacyBank)).toBe("Bank Jago");
+    expect(resolveNetWorthItemCategory(legacyBank)).toBe("Bank & Savings");
+    expect(resolveNetWorthItemCategory(legacyCash)).toBe("Cash");
+    expect(resolveNetWorthItemCategory(legacyInvest)).toBe("Investments");
+    expect(resolveNetWorthItemAccount(legacyCard)).toBe("BCA Visa");
+    expect(resolveNetWorthItemCategory(legacyCard)).toBe("Credit Card");
+
+    const breakdown = computeNetWorthBreakdown([
+      legacyBank,
+      legacyCash,
+      legacyInvest,
+      legacyCard,
+    ]);
+    expect(breakdown.assetsTotal).toBe(6000000);
+    expect(breakdown.liabilitiesTotal).toBe(500000);
+    expect(breakdown.netWorth).toBe(5500000);
+    expect(breakdown.assetsByAccount.map((s) => s.category)).toEqual([
+      "Bank Jago",
+      "Bibit",
+      "Cash",
+    ]);
+    expect(breakdown.assetsByCategory.map((s) => s.category)).toEqual([
+      "Bank & Savings",
+      "Investments",
+      "Cash",
     ]);
   });
 });
