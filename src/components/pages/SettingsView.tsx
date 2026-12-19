@@ -110,14 +110,24 @@ export function SettingsView() {
     if (direct) return direct;
     if (type === "liability") {
       if (lower.includes("card") || lower.includes("visa")) {
-        return pool.find((c) => c.toLowerCase().includes("card")) ?? pool[0];
+        return pool.find((c) => c.toLowerCase().includes("card")) ?? pool[0] ?? "Credit Card";
       }
-      return pool[0];
-    }
-    if (lower.includes("cash") || lower.includes("tunai") || lower.includes("dompet")) {
-      return pool.find((c) => c.toLowerCase() === "cash") ?? pool[0];
+      return pool[0] ?? "Other Liabilities";
     }
     if (
+      lower.includes("want") ||
+      lower.includes("fun") ||
+      lower.includes("lifestyle") ||
+      lower.includes("hiburan") ||
+      lower.includes("jajan")
+    ) {
+      return pool.find((c) => c.toLowerCase().includes("want")) ?? pool[0] ?? "Wants";
+    }
+    if (
+      lower.includes("sav") ||
+      lower.includes("tabung") ||
+      lower.includes("darurat") ||
+      lower.includes("emergency") ||
       lower.includes("invest") ||
       lower.includes("bibit") ||
       lower.includes("saham") ||
@@ -125,12 +135,12 @@ export function SettingsView() {
       lower.includes("emas") ||
       lower.includes("crypto")
     ) {
-      return pool.find((c) => c.toLowerCase().includes("invest")) ?? pool[0];
+      return pool.find((c) => c.toLowerCase().includes("sav")) ?? pool[0] ?? "Savings";
     }
     return (
-      pool.find((c) => c.toLowerCase().includes("bank")) ??
+      pool.find((c) => c.toLowerCase().includes("need")) ??
       pool[0] ??
-      "Bank & Savings"
+      "Needs"
     );
   }
 
@@ -208,7 +218,9 @@ export function SettingsView() {
     const resolvedAccount = nwAccount.trim() || "External";
     const resolvedCategory =
       nwCategory.trim() ||
-      (nwType === "liability" ? "Other Liabilities" : "Other Assets");
+      (nwType === "liability"
+        ? liabilityCategories[0] ?? "Other Liabilities"
+        : assetCategories[0] ?? "Needs");
     const resolvedName = nwName.trim() || resolvedAccount;
 
     if (!Number.isFinite(amt) || amt < 0) {
@@ -302,6 +314,27 @@ export function SettingsView() {
     } catch (err) {
       setNwCatError(
         err instanceof Error ? err.message : "Failed to remove category."
+      );
+    } finally {
+      setSavingNwCats(false);
+    }
+  }
+
+  async function handleResetNwCategories() {
+    setNwCatError(null);
+    setSavingNwCats(true);
+    try {
+      await updatePreferences({
+        netWorthAssetCategories: [...ASSET_CATEGORIES],
+        netWorthLiabilityCategories: [...LIABILITY_CATEGORIES],
+      });
+      notify(
+        "success",
+        "Reset net worth categories to defaults (Needs, Wants, Savings)."
+      );
+    } catch (err) {
+      setNwCatError(
+        err instanceof Error ? err.message : "Failed to reset categories."
       );
     } finally {
       setSavingNwCats(false);
@@ -654,27 +687,91 @@ export function SettingsView() {
           </div>
         )}
 
-        {/* Net Worth by Category Breakdown Summary in Settings */}
-        {(nwBreakdown.assetsByCategory.length > 0 ||
-          nwBreakdown.liabilitiesByCategory.length > 0) && (
-          <div className="mt-4 rounded-[14px] border border-[#E6E8F0] bg-[#FAFBFD] p-4">
-            <div className="mb-3 flex items-center justify-between gap-2">
+        {/* Net Worth by Category Breakdown & Customizer in Settings */}
+        <div className="mt-4 rounded-[14px] border border-[#E6E8F0] bg-[#FAFBFD] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
               <h3 className="text-sm font-semibold text-[#111827]">
                 Net worth by category
               </h3>
+              <p className="text-xs text-[#6B7280]">
+                Default buckets: Needs, Wants, Savings. Add or remove categories anytime.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setNwCatError(null);
+                setNwCatModalOpen(true);
+              }}
+              className="text-xs font-semibold text-[#6558D3] hover:underline"
+            >
+              Manage all categories
+            </button>
+          </div>
+
+          {/* Customizable Asset Categories Bar */}
+          <div className="mt-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <ul className="flex flex-wrap items-center gap-2">
+              {assetCategories.map((cat) => (
+                <li
+                  key={cat}
+                  className="inline-flex items-center gap-1 rounded-full border border-[#DDD6FE] bg-white py-1 pl-3 pr-1.5 text-xs font-medium text-[#111827]"
+                >
+                  <span>{cat}</span>
+                  <button
+                    type="button"
+                    disabled={savingNwCats}
+                    onClick={() => handleRemoveNwCategory("asset", cat)}
+                    aria-label={`Remove net worth category ${cat}`}
+                    className="inline-flex h-5 w-5 items-center justify-center rounded-full text-[#6B7280] hover:bg-[#FEE2E2] hover:text-[#DC2626]"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <input
+                type="text"
+                value={newNwAssetCat}
+                onChange={(e) => setNewNwAssetCat(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddNwCategory("asset");
+                  }
+                }}
+                placeholder="Add category..."
+                aria-label="Add net worth category"
+                className="ledger-input h-9 w-40 py-1 text-xs sm:w-44"
+              />
               <button
                 type="button"
-                onClick={() => {
-                  setNwCatError(null);
-                  setNwCatModalOpen(true);
-                }}
-                className="text-xs font-semibold text-[#6558D3] hover:underline"
+                disabled={savingNwCats}
+                onClick={() => handleAddNwCategory("asset")}
+                className="ledger-btn-secondary min-h-[36px] shrink-0 px-3 py-1 text-xs"
               >
-                Manage categories
+                <Plus className="h-3.5 w-3.5" />
+                Add
               </button>
             </div>
+          </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {nwCatError && !nwCatModalOpen && (
+            <div
+              role="alert"
+              className="mt-2.5 flex items-start gap-2 rounded-[10px] border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]"
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{nwCatError}</span>
+            </div>
+          )}
+
+          {(nwBreakdown.assetsByCategory.length > 0 ||
+            nwBreakdown.liabilitiesByCategory.length > 0) && (
+            <div className="mt-3.5 grid grid-cols-1 gap-3 border-t border-[#E6E8F0] pt-3.5 sm:grid-cols-2 lg:grid-cols-3">
               {nwBreakdown.assetsByCategory.map((slice) => (
                 <div
                   key={`asset-${slice.category}`}
@@ -725,8 +822,8 @@ export function SettingsView() {
                 </div>
               ))}
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
         {/* Itemized Assets & Liabilities Lists */}
         {netWorthItems.length === 0 ? (
@@ -1625,7 +1722,7 @@ export function SettingsView() {
                     handleAddNwCategory("asset");
                   }
                 }}
-                placeholder="e.g. Gold, Mutual Funds, Crypto"
+                placeholder="e.g. Emergency Fund, Investments, Education"
                 aria-label="New asset category"
                 className="ledger-input"
               />
@@ -1711,7 +1808,16 @@ export function SettingsView() {
             </ul>
           </div>
 
-          <div className="flex justify-end pt-2">
+          <div className="flex items-center justify-between gap-2 pt-2">
+            <button
+              type="button"
+              disabled={savingNwCats}
+              onClick={handleResetNwCategories}
+              className="ledger-btn-secondary text-xs"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset defaults
+            </button>
             <button
               type="button"
               disabled={savingNwCats}

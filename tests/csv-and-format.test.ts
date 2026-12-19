@@ -115,7 +115,7 @@ describe("format & period math", () => {
         type: "asset",
         category: "Cash",
         account: "Cash",
-        netWorthCategory: "Cash",
+        netWorthCategory: "Needs",
         amount: 2000000,
       },
       {
@@ -124,7 +124,7 @@ describe("format & period math", () => {
         type: "asset",
         category: "BCA",
         account: "BCA",
-        netWorthCategory: "Bank & Savings",
+        netWorthCategory: "Savings",
         amount: 6000000,
       },
       {
@@ -133,7 +133,7 @@ describe("format & period math", () => {
         type: "asset",
         category: "Mandiri",
         account: "Mandiri",
-        netWorthCategory: "Bank & Savings",
+        netWorthCategory: "Savings",
         amount: 2000000,
       },
       {
@@ -159,8 +159,8 @@ describe("format & period math", () => {
       { category: "BCA Card", amount: 1500000, percentage: 100, count: 1 },
     ]);
     expect(breakdown.assetsByCategory).toEqual([
-      { category: "Bank & Savings", amount: 8000000, percentage: 80, count: 2 },
-      { category: "Cash", amount: 2000000, percentage: 20, count: 1 },
+      { category: "Savings", amount: 8000000, percentage: 80, count: 2 },
+      { category: "Needs", amount: 2000000, percentage: 20, count: 1 },
     ]);
     expect(breakdown.liabilitiesByCategory).toEqual([
       { category: "Credit Card", amount: 1500000, percentage: 100, count: 1 },
@@ -175,14 +175,14 @@ describe("format & period math", () => {
       category: "Bank Jago",
       amount: 3000000,
     };
-    const legacyCash = {
+    const legacyWants = {
       id: "l2",
-      name: "Wallet",
+      name: "Lifestyle Wallet",
       type: "asset" as const,
       category: "Cash",
       amount: 1000000,
     };
-    const legacyInvest = {
+    const legacySavings = {
       id: "l3",
       name: "Bibit RDPU",
       type: "asset" as const,
@@ -198,16 +198,16 @@ describe("format & period math", () => {
     };
 
     expect(resolveNetWorthItemAccount(legacyBank)).toBe("Bank Jago");
-    expect(resolveNetWorthItemCategory(legacyBank)).toBe("Bank & Savings");
-    expect(resolveNetWorthItemCategory(legacyCash)).toBe("Cash");
-    expect(resolveNetWorthItemCategory(legacyInvest)).toBe("Investments");
+    expect(resolveNetWorthItemCategory(legacyBank)).toBe("Needs");
+    expect(resolveNetWorthItemCategory(legacyWants)).toBe("Wants");
+    expect(resolveNetWorthItemCategory(legacySavings)).toBe("Savings");
     expect(resolveNetWorthItemAccount(legacyCard)).toBe("BCA Visa");
     expect(resolveNetWorthItemCategory(legacyCard)).toBe("Credit Card");
 
     const breakdown = computeNetWorthBreakdown([
       legacyBank,
-      legacyCash,
-      legacyInvest,
+      legacyWants,
+      legacySavings,
       legacyCard,
     ]);
     expect(breakdown.assetsTotal).toBe(6000000);
@@ -219,9 +219,9 @@ describe("format & period math", () => {
       "Cash",
     ]);
     expect(breakdown.assetsByCategory.map((s) => s.category)).toEqual([
-      "Bank & Savings",
-      "Investments",
-      "Cash",
+      "Needs",
+      "Savings",
+      "Wants",
     ]);
   });
 });

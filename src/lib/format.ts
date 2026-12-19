@@ -454,11 +454,22 @@ export function resolveNetWorthItemCategory(item: NetWorthItem): string {
     return "Other Liabilities";
   }
 
-  if (lower.includes("cash") || lower.includes("tunai") || lower.includes("dompet")) {
-    return "Cash";
+  if (
+    lower.includes("want") ||
+    lower.includes("fun") ||
+    lower.includes("lifestyle") ||
+    lower.includes("hiburan") ||
+    lower.includes("jajan")
+  ) {
+    return "Wants";
   }
   if (
+    lower.includes("sav") ||
+    lower.includes("tabung") ||
+    lower.includes("darurat") ||
+    lower.includes("emergency") ||
     lower.includes("invest") ||
+    lower.includes("deposito") ||
     lower.includes("saham") ||
     lower.includes("reksa") ||
     lower.includes("bibit") ||
@@ -466,18 +477,9 @@ export function resolveNetWorthItemCategory(item: NetWorthItem): string {
     lower.includes("emas") ||
     lower.includes("crypto")
   ) {
-    return "Investments";
+    return "Savings";
   }
-  if (
-    lower.includes("property") ||
-    lower.includes("house") ||
-    lower.includes("car") ||
-    lower.includes("motor") ||
-    lower.includes("rumah")
-  ) {
-    return "Property & Vehicles";
-  }
-  return "Bank & Savings";
+  return "Needs";
 }
 
 export function computeNetWorthBreakdown(

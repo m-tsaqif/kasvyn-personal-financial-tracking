@@ -28,11 +28,9 @@ export const STARTER_ACCOUNTS: string[] = [
 ];
 
 export const ASSET_CATEGORIES: string[] = [
-  "Cash",
-  "Bank & Savings",
-  "Investments",
-  "Property & Vehicles",
-  "Other Assets",
+  "Needs",
+  "Wants",
+  "Savings",
 ];
 
 export const LIABILITY_CATEGORIES: string[] = [
@@ -49,7 +47,7 @@ export interface NetWorthItem {
   type: NetWorthItemType;
   category: string; // Legacy / account fallback
   account?: string | null; // Managed account name (e.g. Cash, BCA)
-  netWorthCategory?: string | null; // Asset/liability category (e.g. Cash, Bank & Savings, Investments)
+  netWorthCategory?: string | null; // Net worth category (default: Needs, Wants, Savings; customizable)
   amount: number;
   note?: string | null;
 }

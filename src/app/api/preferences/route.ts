@@ -236,7 +236,7 @@ export async function PUT(request: Request) {
             ? item.netWorthCategory.trim()
             : type === "liability"
               ? "Other Liabilities"
-              : "Bank & Savings";
+              : "Needs";
         const amount = Number(item?.amount);
 
         if (!name || !type || !Number.isFinite(amount) || amount < 0) {
