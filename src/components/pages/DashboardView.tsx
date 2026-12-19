@@ -3,11 +3,10 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  Area,
+  Bar,
   CartesianGrid,
   Cell,
   ComposedChart,
-  Customized,
   Line,
   Pie,
   PieChart,
@@ -97,102 +96,68 @@ const LIABILITY_DONUT_COLORS = [
   "#9A3412",
 ];
 
-interface TradingLineLayerProps {
-  formattedGraphicalItems?: Array<{
-    props?: {
-      dataKey?: unknown;
-      points?: Array<{
-        x?: number;
-        y?: number;
-        payload?: CashFlowTimelinePoint;
-      }>;
-    };
-  }>;
+interface CandlestickBarProps {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  payload?: CashFlowTimelinePoint;
 }
 
-function TradingLineLayer({ formattedGraphicalItems }: TradingLineLayerProps) {
-  if (!Array.isArray(formattedGraphicalItems)) return null;
-  const lineItem = formattedGraphicalItems.find(
-    (entry) =>
-      entry?.props?.dataKey === "cumulative" &&
-      Array.isArray(entry.props.points) &&
-      entry.props.points.length > 0
-  );
-  const pts = lineItem?.props?.points;
-  if (!pts || pts.length < 2) return null;
+function renderCandlestickBar(props: CandlestickBarProps) {
+  const { x = 0, y = 0, width = 0, height = 0, payload } = props;
+  if (!payload || !Number.isFinite(x) || !Number.isFinite(y) || width <= 0) {
+    return <g />;
+  }
 
-  const showDots = pts.length <= 32;
+  const topPx = height >= 0 ? y : y + height;
+  const totalPx = Math.abs(height);
+  const centerX = x + width / 2;
+  const bodyWidth = Math.max(6, Math.min(28, width * 0.62));
+  const bodyX = centerX - bodyWidth / 2;
+
+  const isUp = payload.close > payload.open;
+  const isDown = payload.close < payload.open;
+  const bodyColor = isUp ? "#22C55E" : isDown ? "#EF4444" : "#64748B";
+  const wickColor = isUp ? "#16A34A" : isDown ? "#DC2626" : "#64748B";
+
+  const span = payload.high - payload.low;
+  const bodyTopVal = Math.max(payload.open, payload.close);
+  const bodyBottomVal = Math.min(payload.open, payload.close);
+
+  let bodyY = topPx;
+  let bodyHeight = 2.5;
+  if (span > 0 && totalPx > 0) {
+    const topRatio = (payload.high - bodyTopVal) / span;
+    const bottomRatio = (payload.high - bodyBottomVal) / span;
+    bodyY = topPx + topRatio * totalPx;
+    bodyHeight = Math.max(2.5, (bottomRatio - topRatio) * totalPx);
+  }
 
   return (
-    <g className="kasvyn-trading-line-layer">
-      {pts.slice(1).map((curr, idx) => {
-        const prev = pts[idx];
-        if (
-          typeof prev?.x !== "number" ||
-          typeof prev?.y !== "number" ||
-          typeof curr?.x !== "number" ||
-          typeof curr?.y !== "number" ||
-          Number.isNaN(prev.x) ||
-          Number.isNaN(prev.y) ||
-          Number.isNaN(curr.x) ||
-          Number.isNaN(curr.y)
-        ) {
-          return null;
-        }
-        const prevVal = prev.payload?.cumulative ?? 0;
-        const currVal = curr.payload?.cumulative ?? 0;
-        const isUp = currVal >= prevVal;
-        return (
-          <line
-            key={`seg-${curr.payload?.id ?? idx}`}
-            x1={prev.x}
-            y1={prev.y}
-            x2={curr.x}
-            y2={curr.y}
-            stroke={isUp ? "#16A34A" : "#DC2626"}
-            strokeWidth={2.75}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        );
-      })}
-      {showDots &&
-        pts.map((pt, idx) => {
-          if (
-            typeof pt?.x !== "number" ||
-            typeof pt?.y !== "number" ||
-            Number.isNaN(pt.x) ||
-            Number.isNaN(pt.y)
-          ) {
-            return null;
-          }
-          const payload = pt.payload;
-          if (payload?.isBaseline) {
-            return (
-              <circle
-                key="dot-baseline"
-                cx={pt.x}
-                cy={pt.y}
-                r={3.5}
-                fill="#94A3B8"
-                stroke="#FFFFFF"
-                strokeWidth={1.5}
-              />
-            );
-          }
-          const color = payload?.direction === "down" ? "#DC2626" : "#16A34A";
-          return (
-            <circle
-              key={`dot-${payload?.id ?? idx}`}
-              cx={pt.x}
-              cy={pt.y}
-              r={4}
-              fill={color}
-              stroke="#FFFFFF"
-              strokeWidth={1.75}
-            />
-          );
-        })}
+    <g>
+      {/* Intraday High–Low Wick */}
+      {totalPx > 0 && (
+        <line
+          x1={centerX}
+          y1={topPx}
+          x2={centerX}
+          y2={topPx + totalPx}
+          stroke={wickColor}
+          strokeWidth={1.75}
+          strokeLinecap="round"
+        />
+      )}
+      {/* Floating Candlestick / Waterfall Body (Open → Close) */}
+      <rect
+        x={bodyX}
+        y={bodyY}
+        width={bodyWidth}
+        height={bodyHeight}
+        rx={2.5}
+        ry={2.5}
+        fill={bodyColor}
+      />
     </g>
   );
 }
@@ -227,19 +192,9 @@ export function DashboardView() {
     [periodTransactions, cashFlowMode]
   );
 
-  const tradingAreaZeroOffset = useMemo(() => {
-    if (cashFlowTimeline.length === 0) return 1;
-    const values = cashFlowTimeline.map((p) => p.cumulative);
-    const maxVal = Math.max(...values, 0);
-    const minVal = Math.min(...values, 0);
-    if (maxVal <= 0) return 0;
-    if (minVal >= 0) return 1;
-    return maxVal / (maxVal - minVal);
-  }, [cashFlowTimeline]);
-
   const latestCashFlowNet =
     cashFlowTimeline.length > 0
-      ? cashFlowTimeline[cashFlowTimeline.length - 1].cumulative
+      ? cashFlowTimeline[cashFlowTimeline.length - 1].close
       : 0;
 
   const incomeCategorySlices = useMemo(
@@ -516,7 +471,7 @@ export function DashboardView() {
         </div>
       </section>
 
-      {/* Trading-Style Cash Flow Timeline Row */}
+      {/* Trading Candlestick Waterfall + Trend Line Cash Flow Row */}
       <section aria-label="Cash flow">
         <div className="ledger-card p-5">
           <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -545,8 +500,9 @@ export function DashboardView() {
                 )}
               </div>
               <p className="mt-0.5 text-xs text-[#6B7280]">
-                Cumulative cash flow timeline by date — green rising on inflows,
-                red falling on outflows ({PERIOD_LABELS[period].toLowerCase()})
+                Candlestick waterfall + trend line by date — green candles rise
+                on income, red candles drop on spending (
+                {PERIOD_LABELS[period].toLowerCase()})
               </p>
             </div>
 
@@ -554,12 +510,16 @@ export function DashboardView() {
               <div className="flex flex-wrap items-center gap-3">
                 <div className="flex items-center gap-3.5 text-xs font-medium text-[#4B5563]">
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="h-0.5 w-3.5 rounded-full bg-[#16A34A]" />
-                    Income (up)
+                    <span className="h-2.5 w-2.5 rounded-[3px] bg-[#22C55E]" />
+                    Income (+)
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="h-0.5 w-3.5 rounded-full bg-[#DC2626]" />
-                    Spending (down)
+                    <span className="h-2.5 w-2.5 rounded-[3px] bg-[#EF4444]" />
+                    Spending (−)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-0.5 w-3.5 rounded-full bg-[#6558D3]" />
+                    Trend line
                   </span>
                 </div>
 
@@ -624,42 +584,12 @@ export function DashboardView() {
               </div>
             </div>
           ) : (
-            <div className="h-[290px] w-full">
+            <div className="h-[300px] w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart
                   data={cashFlowTimeline}
                   margin={{ top: 14, right: 8, left: 8, bottom: 6 }}
                 >
-                  <defs>
-                    <linearGradient
-                      id="tradingAreaGrad"
-                      x1="0"
-                      y1="0"
-                      x2="0"
-                      y2="1"
-                    >
-                      <stop
-                        offset="0%"
-                        stopColor="#16A34A"
-                        stopOpacity={0.22}
-                      />
-                      <stop
-                        offset={`${(tradingAreaZeroOffset * 100).toFixed(2)}%`}
-                        stopColor="#16A34A"
-                        stopOpacity={0.03}
-                      />
-                      <stop
-                        offset={`${(tradingAreaZeroOffset * 100).toFixed(2)}%`}
-                        stopColor="#DC2626"
-                        stopOpacity={0.03}
-                      />
-                      <stop
-                        offset="100%"
-                        stopColor="#DC2626"
-                        stopOpacity={0.22}
-                      />
-                    </linearGradient>
-                  </defs>
                   <CartesianGrid
                     strokeDasharray="3 3"
                     stroke="#ECEEF5"
@@ -670,10 +600,12 @@ export function DashboardView() {
                     tick={{ fontSize: 12, fill: "#4B5563" }}
                     axisLine={false}
                     tickLine={false}
-                    minTickGap={24}
+                    minTickGap={20}
                   />
                   <YAxis
                     orientation="right"
+                    domain={["auto", "auto"]}
+                    padding={{ top: 14, bottom: 14 }}
                     tick={{ fontSize: 12, fill: "#4B5563" }}
                     axisLine={false}
                     tickLine={false}
@@ -688,6 +620,13 @@ export function DashboardView() {
                     strokeDasharray="4 4"
                     strokeWidth={1.25}
                   />
+                  <ReferenceLine
+                    y={latestCashFlowNet}
+                    stroke={latestCashFlowNet >= 0 ? "#16A34A" : "#DC2626"}
+                    strokeDasharray="3 3"
+                    strokeOpacity={0.55}
+                    strokeWidth={1}
+                  />
                   <Tooltip
                     cursor={{
                       stroke: "#94A3B8",
@@ -701,20 +640,11 @@ export function DashboardView() {
                       const pt = payload[0]
                         ?.payload as CashFlowTimelinePoint | undefined;
                       if (!pt) return null;
-                      if (pt.isBaseline) {
-                        return (
-                          <div className="rounded-[12px] border border-[#E6E8F0] bg-white px-3.5 py-2.5 text-xs shadow-md">
-                            <p className="font-semibold text-[#111827]">
-                              Starting baseline
-                            </p>
-                            <p className="mt-1 text-sm font-bold text-[#4B5563] tabular-nums">
-                              {formatCurrency(0, currency)}
-                            </p>
-                          </div>
-                        );
-                      }
+                      const hasWick =
+                        pt.high > Math.max(pt.open, pt.close) ||
+                        pt.low < Math.min(pt.open, pt.close);
                       return (
-                        <div className="min-w-[190px] rounded-[12px] border border-[#E6E8F0] bg-white px-3.5 py-2.5 text-xs shadow-md">
+                        <div className="min-w-[205px] rounded-[12px] border border-[#E6E8F0] bg-white px-3.5 py-2.5 text-xs shadow-md">
                           <div className="flex items-center justify-between gap-3">
                             <p className="font-semibold text-[#111827]">
                               {pt.fullDate}
@@ -729,24 +659,30 @@ export function DashboardView() {
                               {pt.entryLabel}
                             </p>
                           )}
-                          <div className="mt-2 border-t border-[#F0F1F6] pt-2">
+                          <div className="mt-2 space-y-1 border-t border-[#F0F1F6] pt-2">
                             <div className="flex items-center justify-between gap-3">
-                              <span className="text-[#6B7280]">
-                                Cumulative
+                              <span className="text-[#6B7280]">Open</span>
+                              <span className="font-medium text-[#111827] tabular-nums">
+                                {formatCurrency(pt.open, currency, {
+                                  signed: "auto",
+                                })}
                               </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-[#6B7280]">Close</span>
                               <strong
-                                className={`text-sm font-bold tabular-nums ${
-                                  pt.cumulative >= 0
+                                className={`font-bold tabular-nums ${
+                                  pt.close >= 0
                                     ? "text-[#15803D]"
                                     : "text-[#DC2626]"
                                 }`}
                               >
-                                {formatCurrency(pt.cumulative, currency, {
+                                {formatCurrency(pt.close, currency, {
                                   signed: "auto",
                                 })}
                               </strong>
                             </div>
-                            <div className="mt-1 flex items-center justify-between gap-3">
+                            <div className="flex items-center justify-between gap-3">
                               <span className="text-[#6B7280]">Change</span>
                               <span
                                 className={`font-semibold tabular-nums ${
@@ -760,20 +696,38 @@ export function DashboardView() {
                                   : `-${formatCurrency(Math.abs(pt.dailyNet), currency)}`}
                               </span>
                             </div>
-                            {pt.income > 0 && pt.spending > 0 && (
+                            {hasWick && (
+                              <div className="flex items-center justify-between gap-3 text-[11px] text-[#6B7280]">
+                                <span>High / Low</span>
+                                <span className="tabular-nums">
+                                  {formatCurrency(pt.high, currency, {
+                                    compact: true,
+                                  })}{" "}
+                                  /{" "}
+                                  {formatCurrency(pt.low, currency, {
+                                    compact: true,
+                                  })}
+                                </span>
+                              </div>
+                            )}
+                            {(pt.income > 0 || pt.spending > 0) && (
                               <div className="mt-1.5 space-y-0.5 border-t border-[#F0F1F6] pt-1.5 text-[11px]">
-                                <div className="flex items-center justify-between text-[#15803D]">
-                                  <span>Income</span>
-                                  <span className="font-semibold tabular-nums">
-                                    +{formatCurrency(pt.income, currency)}
-                                  </span>
-                                </div>
-                                <div className="flex items-center justify-between text-[#DC2626]">
-                                  <span>Spending</span>
-                                  <span className="font-semibold tabular-nums">
-                                    -{formatCurrency(pt.spending, currency)}
-                                  </span>
-                                </div>
+                                {pt.income > 0 && (
+                                  <div className="flex items-center justify-between text-[#15803D]">
+                                    <span>Income</span>
+                                    <span className="font-semibold tabular-nums">
+                                      +{formatCurrency(pt.income, currency)}
+                                    </span>
+                                  </div>
+                                )}
+                                {pt.spending > 0 && (
+                                  <div className="flex items-center justify-between text-[#DC2626]">
+                                    <span>Spending</span>
+                                    <span className="font-semibold tabular-nums">
+                                      -{formatCurrency(pt.spending, currency)}
+                                    </span>
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>
@@ -781,59 +735,35 @@ export function DashboardView() {
                       );
                     }}
                   />
-                  <Area
-                    type="linear"
-                    dataKey="cumulative"
-                    baseValue={0}
-                    stroke="none"
-                    fill="url(#tradingAreaGrad)"
+                  <Bar
+                    dataKey="wickRange"
+                    shape={renderCandlestickBar}
+                    maxBarSize={44}
                     isAnimationActive={false}
                   />
                   <Line
                     type="linear"
-                    dataKey="cumulative"
-                    stroke="transparent"
-                    strokeWidth={2.75}
-                    dot={false}
-                    isAnimationActive={false}
-                    activeDot={(dotProps: {
-                      cx?: number;
-                      cy?: number;
-                      payload?: CashFlowTimelinePoint;
-                    }) => {
-                      const cx = Number(dotProps.cx);
-                      const cy = Number(dotProps.cy);
-                      if (!Number.isFinite(cx) || !Number.isFinite(cy)) {
-                        return <g key="empty-active-dot" />;
-                      }
-                      const pt = dotProps.payload;
-                      const dotColor = pt?.isBaseline
-                        ? "#64748B"
-                        : pt?.direction === "down"
-                          ? "#DC2626"
-                          : "#16A34A";
-                      return (
-                        <g key={`active-${pt?.id ?? "pt"}`}>
-                          <circle
-                            cx={cx}
-                            cy={cy}
-                            r={9}
-                            fill={dotColor}
-                            fillOpacity={0.18}
-                          />
-                          <circle
-                            cx={cx}
-                            cy={cy}
-                            r={5}
-                            fill={dotColor}
-                            stroke="#FFFFFF"
-                            strokeWidth={2}
-                          />
-                        </g>
-                      );
+                    dataKey="close"
+                    stroke="#6558D3"
+                    strokeWidth={2}
+                    dot={
+                      cashFlowTimeline.length <= 28
+                        ? {
+                            r: 3,
+                            fill: "#6558D3",
+                            stroke: "#FFFFFF",
+                            strokeWidth: 1.5,
+                          }
+                        : false
+                    }
+                    activeDot={{
+                      r: 5.5,
+                      fill: "#6558D3",
+                      stroke: "#FFFFFF",
+                      strokeWidth: 2,
                     }}
+                    isAnimationActive={false}
                   />
-                  <Customized component={TradingLineLayer} />
                 </ComposedChart>
               </ResponsiveContainer>
             </div>

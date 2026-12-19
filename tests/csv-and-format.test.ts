@@ -448,7 +448,7 @@ describe("format & period math", () => {
     expect(byMonth[1]).toMatchObject({ kind: "expense", range: [2500000, 6000000] });
     expect(byMonth[2]).toMatchObject({ kind: "total", range: [0, 2500000] });
 
-    // Chronological trading-style timeline (Daily & Per entry)
+    // Chronological OHLC candlestick-waterfall timeline (Daily & Per entry)
     const dailyTimeline = computeCashFlowTimeline(
       [txs[3], txs[0], txs[2], txs[1]], // deliberately unsorted input
       "daily"
@@ -456,16 +456,36 @@ describe("format & period math", () => {
     expect(
       dailyTimeline.map((p) => ({
         label: p.label,
-        cumulative: p.cumulative,
+        open: p.open,
+        high: p.high,
+        low: p.low,
+        close: p.close,
         direction: p.direction,
       }))
     ).toEqual([
-      { label: "Start", cumulative: 0, direction: "flat" },
-      { label: "Jun 1", cumulative: 5000000, direction: "up" },
-      { label: "Jun 5", cumulative: 6000000, direction: "up" },
-      { label: "Jun 10", cumulative: 4000000, direction: "down" },
-      { label: "Jun 12", cumulative: 2500000, direction: "down" },
+      { label: "Jun 1", open: 0, high: 5000000, low: 0, close: 5000000, direction: "up" },
+      { label: "Jun 5", open: 5000000, high: 6000000, low: 5000000, close: 6000000, direction: "up" },
+      { label: "Jun 10", open: 6000000, high: 6000000, low: 4000000, close: 4000000, direction: "down" },
+      { label: "Jun 12", open: 4000000, high: 4000000, low: 2500000, close: 2500000, direction: "down" },
     ]);
+
+    // Intraday wick on a single date with both income and spending
+    const intraday = computeCashFlowTimeline(
+      [
+        { ...txs[0], date: "2026-06-20", amount: 5000000, createdAt: "2026-06-20T08:00:00Z" },
+        { ...txs[2], date: "2026-06-20", amount: 2000000, createdAt: "2026-06-20T09:00:00Z" },
+      ],
+      "daily"
+    );
+    expect(intraday).toHaveLength(1);
+    expect(intraday[0]).toMatchObject({
+      open: 0,
+      high: 5000000,
+      low: 0,
+      close: 3000000,
+      wickRange: [0, 5000000],
+      direction: "up",
+    });
 
     const entryTimeline = computeCashFlowTimeline(
       [
@@ -476,13 +496,13 @@ describe("format & period math", () => {
     );
     expect(
       entryTimeline.map((p) => ({
-        cumulative: p.cumulative,
+        open: p.open,
+        close: p.close,
         direction: p.direction,
       }))
     ).toEqual([
-      { cumulative: 0, direction: "flat" },
-      { cumulative: 5000000, direction: "up" },
-      { cumulative: 3000000, direction: "down" },
+      { open: 0, close: 5000000, direction: "up" },
+      { open: 5000000, close: 3000000, direction: "down" },
     ]);
   });
 });

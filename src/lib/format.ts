@@ -579,10 +579,14 @@ export interface CashFlowTimelinePoint {
   income: number;
   spending: number;
   dailyNet: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
   cumulative: number;
+  wickRange: [number, number];
   txCount: number;
   direction: "up" | "down" | "flat";
-  isBaseline?: boolean;
   entryLabel?: string;
 }
 
@@ -599,9 +603,10 @@ function formatShortTimelineDate(isoDate: string, includeYear: boolean): string 
 }
 
 /**
- * Builds a chronological, trading-style cumulative cash flow timeline ordered
- * by transaction date. Upward segments reflect positive inflows (green) and
- * downward segments reflect outflows (red).
+ * Builds a chronological OHLC candlestick-waterfall cash flow series ordered
+ * by date. Each candle opens where the previous candle closed: net inflows rise
+ * in green, net outflows drop in red, intraday swings form wicks, and `close`
+ * drives the cumulative trend line overlay.
  */
 export function computeCashFlowTimeline(
   periodTransactions: TransactionRecord[],
@@ -618,30 +623,20 @@ export function computeCashFlowTimeline(
   const years = new Set(sorted.map((t) => t.date.slice(0, 4)));
   const includeYear = years.size > 1;
 
-  const points: CashFlowTimelinePoint[] = [
-    {
-      id: "baseline-start",
-      date: sorted[0].date,
-      label: "Start",
-      fullDate: "Starting baseline",
-      income: 0,
-      spending: 0,
-      dailyNet: 0,
-      cumulative: 0,
-      txCount: 0,
-      direction: "flat",
-      isBaseline: true,
-    },
-  ];
-
+  const points: CashFlowTimelinePoint[] = [];
   let running = 0;
 
   if (mode === "entry") {
     for (const tx of sorted) {
+      const open = running;
       const income = tx.type === "income" ? tx.amount : 0;
       const spending = tx.type === "expense" ? tx.amount : 0;
       const dailyNet = Math.round((income - spending) * 100) / 100;
-      running = Math.round((running + dailyNet) * 100) / 100;
+      const close = Math.round((open + dailyNet) * 100) / 100;
+      const high = Math.max(open, close);
+      const low = Math.min(open, close);
+      running = close;
+
       points.push({
         id: tx.id,
         date: tx.date,
@@ -650,7 +645,12 @@ export function computeCashFlowTimeline(
         income: Math.round(income * 100) / 100,
         spending: Math.round(spending * 100) / 100,
         dailyNet,
-        cumulative: running,
+        open,
+        high,
+        low,
+        close,
+        cumulative: close,
+        wickRange: [low, high],
         txCount: 1,
         direction: dailyNet >= 0 ? "up" : "down",
         entryLabel: `${tx.merchant} (${tx.category})`,
@@ -659,34 +659,53 @@ export function computeCashFlowTimeline(
     return points;
   }
 
-  const byDate = new Map<
-    string,
-    { income: number; spending: number; txCount: number }
-  >();
+  const byDate = new Map<string, TransactionRecord[]>();
   for (const tx of sorted) {
-    const bucket = byDate.get(tx.date) ?? { income: 0, spending: 0, txCount: 0 };
-    if (tx.type === "income") bucket.income += tx.amount;
-    else bucket.spending += tx.amount;
-    bucket.txCount += 1;
-    byDate.set(tx.date, bucket);
+    const list = byDate.get(tx.date) ?? [];
+    list.push(tx);
+    byDate.set(tx.date, list);
   }
 
-  for (const [date, agg] of byDate.entries()) {
-    const income = Math.round(agg.income * 100) / 100;
-    const spending = Math.round(agg.spending * 100) / 100;
+  for (const [date, dayTxs] of byDate.entries()) {
+    const open = running;
+    let cursor = open;
+    let high = open;
+    let low = open;
+    let income = 0;
+    let spending = 0;
+
+    for (const tx of dayTxs) {
+      if (tx.type === "income") {
+        income += tx.amount;
+        cursor = Math.round((cursor + tx.amount) * 100) / 100;
+      } else {
+        spending += tx.amount;
+        cursor = Math.round((cursor - tx.amount) * 100) / 100;
+      }
+      if (cursor > high) high = cursor;
+      if (cursor < low) low = cursor;
+    }
+
+    const close = cursor;
     const dailyNet = Math.round((income - spending) * 100) / 100;
-    running = Math.round((running + dailyNet) * 100) / 100;
+    running = close;
+
     points.push({
       id: `day-${date}`,
       date,
       label: formatShortTimelineDate(date, includeYear),
       fullDate: formatDisplayDate(date),
-      income,
-      spending,
+      income: Math.round(income * 100) / 100,
+      spending: Math.round(spending * 100) / 100,
       dailyNet,
-      cumulative: running,
-      txCount: agg.txCount,
-      direction: dailyNet >= 0 ? "up" : "down",
+      open,
+      high,
+      low,
+      close,
+      cumulative: close,
+      wickRange: [low, high],
+      txCount: dayTxs.length,
+      direction: dailyNet > 0 ? "up" : dailyNet < 0 ? "down" : "flat",
     });
   }
 
