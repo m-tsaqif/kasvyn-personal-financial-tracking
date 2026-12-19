@@ -59,18 +59,33 @@ export function SettingsView() {
   const settings = state!.settings;
   const tags = state!.tags;
 
-  // Net worth itemized management
+  // Net worth itemized management (linked directly to Managed accounts)
   const netWorthItems = settings.netWorthItems ?? [];
   const nwBreakdown = computeNetWorthBreakdown(netWorthItems);
   const [nwModalOpen, setNwModalOpen] = useState(false);
   const [editingNwItem, setEditingNwItem] = useState<NetWorthItem | null>(null);
   const [nwType, setNwType] = useState<NetWorthItemType>("asset");
   const [nwName, setNwName] = useState("");
-  const [nwCategory, setNwCategory] = useState(ASSET_CATEGORIES[0]);
+  const [nwCategory, setNwCategory] = useState(
+    settings.accounts[0] ?? ASSET_CATEGORIES[0]
+  );
   const [nwAmount, setNwAmount] = useState("");
   const [nwNote, setNwNote] = useState("");
   const [nwError, setNwError] = useState<string | null>(null);
   const [savingNetWorth, setSavingNetWorth] = useState(false);
+
+  const otherAssetFallbackCategories = ASSET_CATEGORIES.filter(
+    (c) => !settings.accounts.some((a) => a.toLowerCase() === c.toLowerCase())
+  );
+  const otherLiabilityFallbackCategories = LIABILITY_CATEGORIES.filter(
+    (c) => !settings.accounts.some((a) => a.toLowerCase() === c.toLowerCase())
+  );
+  const unconfiguredManagedAccounts = settings.accounts.filter(
+    (acc) =>
+      !netWorthItems.some(
+        (item) => item.category.toLowerCase() === acc.toLowerCase()
+      )
+  );
 
   // Currency & Timezone
   const [currency, setCurrency] = useState<CurrencyCode>(settings.currency);
@@ -103,15 +118,21 @@ export function SettingsView() {
       : settings.liabilitiesTotal;
   const displayedNetWorth = displayedAssetsTotal - displayedLiabilitiesTotal;
 
-  function openNewNetWorthItem(defaultType: NetWorthItemType = "asset") {
+  function openNewNetWorthItem(
+    defaultType: NetWorthItemType = "asset",
+    presetAccount?: string
+  ) {
     setEditingNwItem(null);
     setNwType(defaultType);
+    const chosenAccount =
+      presetAccount ??
+      (defaultType === "asset"
+        ? unconfiguredManagedAccounts[0] ??
+          settings.accounts[0] ??
+          ASSET_CATEGORIES[0]
+        : settings.accounts[0] ?? LIABILITY_CATEGORIES[0]);
+    setNwCategory(chosenAccount);
     setNwName("");
-    setNwCategory(
-      defaultType === "liability"
-        ? LIABILITY_CATEGORIES[0]
-        : ASSET_CATEGORIES[0]
-    );
     setNwAmount("");
     setNwNote("");
     setNwError(null);
@@ -121,8 +142,8 @@ export function SettingsView() {
   function openEditNetWorthItem(item: NetWorthItem) {
     setEditingNwItem(item);
     setNwType(item.type);
-    setNwName(item.name);
     setNwCategory(item.category);
+    setNwName(item.name === item.category ? "" : item.name);
     setNwAmount(String(item.amount));
     setNwNote(item.note ?? "");
     setNwError(null);
@@ -133,8 +154,14 @@ export function SettingsView() {
     e.preventDefault();
     setNwError(null);
     const amt = Number(nwAmount);
-    if (!nwName.trim() || !Number.isFinite(amt) || amt < 0) {
-      setNwError("Enter an item name and a non-negative balance.");
+    const resolvedAccount =
+      nwCategory.trim() ||
+      settings.accounts[0] ||
+      (nwType === "liability" ? "Other Liabilities" : "Other Assets");
+    const resolvedName = nwName.trim() || resolvedAccount;
+
+    if (!resolvedAccount || !Number.isFinite(amt) || amt < 0) {
+      setNwError("Select an account and enter a non-negative balance.");
       return;
     }
 
@@ -142,11 +169,9 @@ export function SettingsView() {
     try {
       const nextItem: NetWorthItem = {
         id: editingNwItem?.id ?? crypto.randomUUID(),
-        name: nwName.trim(),
+        name: resolvedName,
         type: nwType,
-        category:
-          nwCategory.trim() ||
-          (nwType === "liability" ? "Other Liabilities" : "Other Assets"),
+        category: resolvedAccount,
         amount: Math.round(amt * 100) / 100,
         note: nwNote.trim() || null,
       };
@@ -157,8 +182,8 @@ export function SettingsView() {
       notify(
         "success",
         editingNwItem
-          ? `Updated "${nextItem.name}" (${nextItem.category}).`
-          : `Added "${nextItem.name}" under ${nextItem.category}.`
+          ? `Updated balance for "${nextItem.category}".`
+          : `Saved balance for "${nextItem.category}".`
       );
       setNwModalOpen(false);
     } catch (err) {
@@ -410,31 +435,31 @@ export function SettingsView() {
     <div className="space-y-6">
       {/* 16.1 Net Worth Setup (Categorized Assets & Liabilities) */}
       <section id="net-worth" className="ledger-card p-5">
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
-          <div className="flex items-start gap-3">
+        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[#F0EEFC] text-[#6558D3]">
               <Landmark className="h-5 w-5" />
             </span>
-            <div>
+            <div className="min-w-0">
               <h2 className="text-base font-semibold text-[#111827]">
-                Net worth setup (by category)
+                Net worth setup (by managed account)
               </h2>
-              <p className="mt-0.5 text-sm text-[#4B5563]">
+              <p className="mt-0.5 max-w-2xl text-sm text-[#4B5563]">
                 Net Worth is calculated as{" "}
-                <strong>total assets − total liabilities</strong>. Add each cash
-                wallet, bank account, investment, or debt below to visualize
-                your breakdown on the Dashboard.
+                <strong>total assets − total liabilities</strong>. Assign
+                balances to your Managed accounts below to visualize your
+                breakdown on the Dashboard.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2.5">
             {settings.netWorthConfigured && (
               <button
                 type="button"
                 disabled={savingNetWorth}
                 onClick={handleResetNetWorth}
-                className="ledger-btn-secondary text-xs"
+                className="ledger-btn-secondary whitespace-nowrap px-4 text-sm"
               >
                 Reset
               </button>
@@ -443,9 +468,9 @@ export function SettingsView() {
               type="button"
               disabled={savingNetWorth}
               onClick={() => openNewNetWorthItem("asset")}
-              className="ledger-btn-primary text-xs"
+              className="ledger-btn-primary whitespace-nowrap px-4 text-sm"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-4 w-4 shrink-0" />
               Add asset / liability
             </button>
           </div>
@@ -485,20 +510,40 @@ export function SettingsView() {
           </div>
         </div>
 
+        {/* Quick-add pills for Managed accounts without a balance yet */}
+        {unconfiguredManagedAccounts.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center gap-2 rounded-[12px] border border-[#E6E8F0] bg-[#FAFBFD] px-3.5 py-2.5">
+            <span className="text-xs font-medium text-[#4B5563]">
+              Quick set balance for your managed accounts:
+            </span>
+            {unconfiguredManagedAccounts.map((acc) => (
+              <button
+                key={acc}
+                type="button"
+                onClick={() => openNewNetWorthItem("asset", acc)}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[#DDD6FE] bg-white px-3 py-1 text-xs font-semibold text-[#6558D3] transition hover:bg-[#F0EEFC]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {acc}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Itemized Assets & Liabilities Lists */}
         {netWorthItems.length === 0 ? (
           <div className="mt-4 rounded-[12px] border border-dashed border-[#D8DCE8] bg-[#F9FAFD] p-5 text-sm text-[#4B5563]">
             {settings.netWorthConfigured ? (
               <p>
-                You currently have lump-sum totals saved without category
-                details. Click <strong>Add asset / liability</strong> to break
-                them down by category (Cash, Bank &amp; Savings, Investments,
-                etc.) for the Dashboard donut chart.
+                You currently have lump-sum totals saved without an account
+                breakdown. Click one of your managed accounts above or{" "}
+                <strong>Add asset / liability</strong> to visualize your Net
+                Worth by account on the Dashboard.
               </p>
             ) : (
               <p>
-                No asset or liability entries yet. Start by adding your{" "}
-                <strong>Cash</strong> and <strong>Bank &amp; Savings</strong>{" "}
+                No account balances set yet. Click a managed account above or{" "}
+                <strong>Add asset / liability</strong> to record your starting
                 balances.
               </p>
             )}
@@ -535,11 +580,15 @@ export function SettingsView() {
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="truncate text-sm font-semibold text-[#111827]">
-                              {item.name}
-                            </span>
-                            <span className="rounded-full bg-[#DCFCE7] px-2 py-0.5 text-xs font-medium text-[#15803D]">
                               {item.category}
                             </span>
+                            {item.name &&
+                              item.name.toLowerCase() !==
+                                item.category.toLowerCase() && (
+                                <span className="rounded-full bg-[#DCFCE7] px-2 py-0.5 text-xs font-medium text-[#15803D]">
+                                  {item.name}
+                                </span>
+                              )}
                           </div>
                           {item.note && (
                             <p className="mt-0.5 truncate text-xs text-[#6B7280]">
@@ -609,11 +658,15 @@ export function SettingsView() {
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="truncate text-sm font-semibold text-[#111827]">
-                              {item.name}
-                            </span>
-                            <span className="rounded-full bg-[#FFEDD5] px-2 py-0.5 text-xs font-medium text-[#C2410C]">
                               {item.category}
                             </span>
+                            {item.name &&
+                              item.name.toLowerCase() !==
+                                item.category.toLowerCase() && (
+                                <span className="rounded-full bg-[#FFEDD5] px-2 py-0.5 text-xs font-medium text-[#C2410C]">
+                                  {item.name}
+                                </span>
+                              )}
                           </div>
                           {item.note && (
                             <p className="mt-0.5 truncate text-xs text-[#6B7280]">
@@ -916,16 +969,16 @@ export function SettingsView() {
 
       {/* 16.4 Google Drive Sync Settings */}
       <section className="ledger-card p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
+        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[#DBEAFE] text-[#1D4ED8]">
               <FolderOpen className="h-5 w-5" />
             </span>
-            <div>
+            <div className="min-w-0">
               <h2 className="text-base font-semibold text-[#111827]">
                 Google Drive sync settings
               </h2>
-              <p className="mt-0.5 text-sm text-[#4B5563]">
+              <p className="mt-0.5 max-w-2xl text-sm text-[#4B5563]">
                 Add any receipt, CSV, statement, invoice, or supported document to{" "}
                 <strong>{settings.driveFolder.folderName}</strong> and Kasvyn checks it automatically at{" "}
                 <strong>08:00 daily ({settings.timezone})</strong>.
@@ -938,7 +991,7 @@ export function SettingsView() {
               href={settings.driveFolder.folderUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="ledger-btn-secondary text-xs"
+              className="ledger-btn-secondary shrink-0 whitespace-nowrap text-xs"
             >
               Open folder
               <ExternalLink className="h-3.5 w-3.5" />
@@ -988,12 +1041,12 @@ export function SettingsView() {
 
       {/* App Version & Upstream Updates */}
       <section className="ledger-card p-5">
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <div className="flex items-start gap-3">
+        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[#F0EEFC] text-[#6558D3]">
               <Sparkles className="h-5 w-5" />
             </span>
-            <div>
+            <div className="min-w-0">
               <h2 className="text-base font-semibold text-[#111827]">
                 App version &amp; updates
               </h2>
@@ -1034,12 +1087,12 @@ export function SettingsView() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2.5">
             {updateInfo?.updateAvailable && (
               <button
                 type="button"
                 onClick={() => setUpdatePopupOpen(true)}
-                className="ledger-btn-primary text-xs"
+                className="ledger-btn-primary whitespace-nowrap text-xs"
               >
                 View update
               </button>
@@ -1119,9 +1172,9 @@ export function SettingsView() {
         open={nwModalOpen}
         onClose={() => !savingNetWorth && setNwModalOpen(false)}
         title={
-          editingNwItem ? "Edit net worth entry" : "Add asset or liability"
+          editingNwItem ? "Edit account balance" : "Add asset or liability"
         }
-        description="Categorize your balances to see your Net Worth breakdown donut chart on the Dashboard."
+        description="Assign a balance to one of your Managed accounts to visualize your Net Worth donut chart on the Dashboard."
       >
         <form onSubmit={handleSaveNetWorthItem} className="space-y-4">
           <div
@@ -1133,12 +1186,7 @@ export function SettingsView() {
               type="button"
               role="radio"
               aria-checked={nwType === "asset"}
-              onClick={() => {
-                setNwType("asset");
-                if (!ASSET_CATEGORIES.includes(nwCategory)) {
-                  setNwCategory(ASSET_CATEGORIES[0]);
-                }
-              }}
+              onClick={() => setNwType("asset")}
               className={`min-h-[44px] rounded-[10px] text-sm font-semibold transition ${
                 nwType === "asset"
                   ? "bg-white text-[#15803D] shadow-sm"
@@ -1151,12 +1199,7 @@ export function SettingsView() {
               type="button"
               role="radio"
               aria-checked={nwType === "liability"}
-              onClick={() => {
-                setNwType("liability");
-                if (!LIABILITY_CATEGORIES.includes(nwCategory)) {
-                  setNwCategory(LIABILITY_CATEGORIES[0]);
-                }
-              }}
+              onClick={() => setNwType("liability")}
               className={`min-h-[44px] rounded-[10px] text-sm font-semibold transition ${
                 nwType === "liability"
                   ? "bg-white text-[#C2410C] shadow-sm"
@@ -1167,35 +1210,13 @@ export function SettingsView() {
             </button>
           </div>
 
-          <div>
-            <label
-              htmlFor="nw-item-name"
-              className="mb-1 block text-sm font-medium text-[#111827]"
-            >
-              Name
-            </label>
-            <input
-              id="nw-item-name"
-              type="text"
-              required
-              value={nwName}
-              onChange={(e) => setNwName(e.target.value)}
-              placeholder={
-                nwType === "asset"
-                  ? "e.g. Cash Wallet, Main Bank Account, Mutual Fund"
-                  : "e.g. Credit Card Balance, Home Loan"
-              }
-              className="ledger-input"
-            />
-          </div>
-
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label
                 htmlFor="nw-item-category"
                 className="mb-1 block text-sm font-medium text-[#111827]"
               >
-                Category
+                Managed account
               </label>
               <select
                 id="nw-item-category"
@@ -1203,14 +1224,34 @@ export function SettingsView() {
                 onChange={(e) => setNwCategory(e.target.value)}
                 className="ledger-input"
               >
-                {(nwType === "asset"
-                  ? ASSET_CATEGORIES
-                  : LIABILITY_CATEGORIES
-                ).map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
+                {settings.accounts.length > 0 && (
+                  <optgroup label="Your Managed Accounts">
+                    {settings.accounts.map((acc) => (
+                      <option key={acc} value={acc}>
+                        {acc}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {nwCategory &&
+                  !settings.accounts.includes(nwCategory) &&
+                  !(
+                    nwType === "asset"
+                      ? otherAssetFallbackCategories
+                      : otherLiabilityFallbackCategories
+                  ).includes(nwCategory) && (
+                    <option value={nwCategory}>{nwCategory}</option>
+                  )}
+                <optgroup label="Other Categories">
+                  {(nwType === "asset"
+                    ? otherAssetFallbackCategories
+                    : otherLiabilityFallbackCategories
+                  ).map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
             </div>
 
@@ -1237,6 +1278,23 @@ export function SettingsView() {
 
           <div>
             <label
+              htmlFor="nw-item-name"
+              className="mb-1 block text-sm font-medium text-[#111827]"
+            >
+              Custom label (optional)
+            </label>
+            <input
+              id="nw-item-name"
+              type="text"
+              value={nwName}
+              onChange={(e) => setNwName(e.target.value)}
+              placeholder={`Defaults to "${nwCategory || "account name"}"`}
+              className="ledger-input"
+            />
+          </div>
+
+          <div>
+            <label
               htmlFor="nw-item-note"
               className="mb-1 block text-sm font-medium text-[#111827]"
             >
@@ -1247,7 +1305,7 @@ export function SettingsView() {
               type="text"
               value={nwNote}
               onChange={(e) => setNwNote(e.target.value)}
-              placeholder="Optional note or institution"
+              placeholder="Optional note"
               className="ledger-input"
             />
           </div>
@@ -1279,7 +1337,7 @@ export function SettingsView() {
                   Saving...
                 </>
               ) : (
-                "Save entry"
+                "Save balance"
               )}
             </button>
           </div>

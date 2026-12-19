@@ -555,15 +555,15 @@ export function DashboardView() {
         </div>
       </section>
 
-      {/* Net Worth by Category Donut Chart Section */}
-      <section aria-label="Net worth by category" className="ledger-card p-5">
+      {/* Net Worth by Account Donut Chart Section */}
+      <section aria-label="Net worth by account" className="ledger-card p-5">
         <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div>
             <h2 className="text-base font-semibold text-[#111827]">
-              Net worth by category
+              Net worth by account
             </h2>
             <p className="text-xs text-[#6B7280]">
-              Allocation of your saved assets and liabilities across categories
+              Allocation of your saved balances across your managed accounts
             </p>
           </div>
 
@@ -617,8 +617,8 @@ export function DashboardView() {
           <div className="flex flex-col items-center justify-center rounded-[12px] border border-dashed border-[#D8DCE8] bg-[#F9FAFD] p-6 text-center">
             <p className="text-sm font-medium text-[#4B5563]">
               {settings.netWorthConfigured
-                ? "Your net worth is currently stored as a single total without category breakdown."
-                : "Add your cash, bank, investment, or debt balances to see your net worth by category."}
+                ? "Your net worth is currently stored as a single total without a managed account breakdown."
+                : "Assign balances to your managed accounts in Settings to see your net worth by account."}
             </p>
             <Link
               href="/settings#net-worth"
@@ -626,7 +626,7 @@ export function DashboardView() {
             >
               <Settings className="h-4 w-4" />
               {settings.netWorthConfigured
-                ? "Add category breakdown in Settings"
+                ? "Add account breakdown in Settings"
                 : "Set up Net Worth in Settings"}
             </Link>
           </div>
@@ -690,7 +690,7 @@ export function DashboardView() {
               </div>
 
               <ul
-                aria-label="Net worth category breakdown"
+                aria-label="Net worth account breakdown"
                 className="space-y-2.5 text-sm"
               >
                 {activeNwSlices.map((slice, idx) => (
@@ -709,9 +709,11 @@ export function DashboardView() {
                       <span className="truncate font-medium text-[#111827]">
                         {slice.category}
                       </span>
-                      <span className="shrink-0 text-xs text-[#6B7280]">
-                        ({slice.count} {slice.count === 1 ? "item" : "items"})
-                      </span>
+                      {slice.count > 1 && (
+                        <span className="shrink-0 text-xs text-[#6B7280]">
+                          ({slice.count} entries)
+                        </span>
+                      )}
                     </span>
                     <span className="shrink-0 text-right tabular-nums">
                       <strong className="text-[#111827]">
