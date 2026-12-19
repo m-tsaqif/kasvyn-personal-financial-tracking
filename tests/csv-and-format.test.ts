@@ -6,8 +6,11 @@ import {
   parseLocalizedAmount,
 } from "../src/lib/csv-parser";
 import {
+  computeCashFlowWaterfall,
+  computeIncomeByCategory,
   computeNetWorthBreakdown,
   computeNetWorthCategoryAllocationBreakdown,
+  computeNetWorthSyncAfterTransactions,
   computePeriodMetrics,
   formatCurrency,
   getPeriodDateRange,
@@ -228,6 +231,221 @@ describe("format & period math", () => {
     );
     expect(over.overAllocatedBy).toBe(2000000);
     expect(over.slices.every((s) => !s.isUnallocated)).toBe(true);
+  });
+
+  it("groups income by category and syncs manual transaction allocations with Net Worth", () => {
+    const incomeTx: TransactionRecord = {
+      id: "inc-1",
+      date: "2026-06-20",
+      merchant: "Monthly Salary",
+      category: "Salary",
+      amount: 1000000,
+      type: "income",
+      account: "BCA",
+      tags: [],
+      receipt: false,
+      source: "manual",
+      fingerprint: "fp-inc-1",
+      createdAt: "2026-06-20T00:00:00Z",
+      netWorthAllocations: [
+        { category: "Needs", amount: 500000 },
+        { category: "Wants", amount: 300000 },
+        { category: "Savings", amount: 200000 },
+      ],
+    };
+    const bonusTx: TransactionRecord = {
+      id: "inc-2",
+      date: "2026-06-21",
+      merchant: "Freelance Project",
+      category: "Freelance",
+      amount: 3000000,
+      type: "income",
+      account: "BCA",
+      tags: [],
+      receipt: false,
+      source: "manual",
+      fingerprint: "fp-inc-2",
+      createdAt: "2026-06-21T00:00:00Z",
+      netWorthAllocations: [],
+    };
+    const expenseTx: TransactionRecord = {
+      id: "exp-1",
+      date: "2026-06-22",
+      merchant: "Supermarket",
+      category: "Groceries",
+      amount: 150000,
+      type: "expense",
+      account: "Cash",
+      tags: [],
+      receipt: false,
+      source: "manual",
+      fingerprint: "fp-exp-1",
+      createdAt: "2026-06-22T00:00:00Z",
+      netWorthAllocations: [{ category: "Needs", amount: 150000 }],
+    };
+
+    const incomeSlices = computeIncomeByCategory([incomeTx, bonusTx, expenseTx]);
+    expect(incomeSlices).toEqual([
+      { category: "Freelance", amount: 3000000, percentage: 75 },
+      { category: "Salary", amount: 1000000, percentage: 25 },
+    ]);
+
+    // Transactions without netWorthAllocations should not touch Net Worth
+    expect(
+      computeNetWorthSyncAfterTransactions({
+        settings: {
+          netWorthItems: [],
+          assetsTotal: 0,
+          liabilitiesTotal: 0,
+          netWorthConfigured: false,
+          netWorthCategoryAllocations: buildDefaultNetWorthCategoryAllocations(),
+        },
+        transactions: [bonusTx],
+        direction: "apply",
+      })
+    ).toBeNull();
+
+    // Starting Net Worth: Cash 2M, BCA 8M = 10M (Needs 5M, Wants 3M, Savings 2M)
+    const initialSettings = {
+      netWorthItems: [
+        { id: "a1", name: "Cash", type: "asset" as const, category: "Cash", account: "Cash", amount: 2000000 },
+        { id: "a2", name: "BCA", type: "asset" as const, category: "BCA", account: "BCA", amount: 8000000 },
+      ],
+      assetsTotal: 10000000,
+      liabilitiesTotal: 0,
+      netWorthConfigured: true,
+      netWorthCategoryAllocations: [
+        { id: "c1", category: "Needs", amount: 5000000 },
+        { id: "c2", category: "Wants", amount: 3000000 },
+        { id: "c3", category: "Savings", amount: 2000000 },
+      ],
+    };
+
+    // Apply Rp 1M income split into BCA (Needs +500k, Wants +300k, Savings +200k)
+    const afterIncome = computeNetWorthSyncAfterTransactions({
+      settings: initialSettings,
+      transactions: [incomeTx],
+      direction: "apply",
+    })!;
+    expect(afterIncome.assetsTotal).toBe(11000000);
+    expect(afterIncome.netWorthItems.find((i) => i.account === "BCA")?.amount).toBe(9000000);
+    expect(afterIncome.netWorthCategoryAllocations).toEqual([
+      { id: "c1", category: "Needs", amount: 5500000 },
+      { id: "c2", category: "Wants", amount: 3300000 },
+      { id: "c3", category: "Savings", amount: 2200000 },
+    ]);
+
+    // Apply Rp 150k expense from Cash in Needs
+    const afterExpense = computeNetWorthSyncAfterTransactions({
+      settings: afterIncome,
+      transactions: [expenseTx],
+      direction: "apply",
+    })!;
+    expect(afterExpense.assetsTotal).toBe(10850000);
+    expect(afterExpense.netWorthItems.find((i) => i.account === "Cash")?.amount).toBe(1850000);
+    expect(
+      afterExpense.netWorthCategoryAllocations.find((c) => c.category === "Needs")?.amount
+    ).toBe(5350000);
+
+    // Reverting expense restores Cash & Needs cleanly
+    const afterRevert = computeNetWorthSyncAfterTransactions({
+      settings: afterExpense,
+      transactions: [expenseTx],
+      direction: "revert",
+    })!;
+    expect(afterRevert.assetsTotal).toBe(11000000);
+    expect(afterRevert.netWorthItems.find((i) => i.account === "Cash")?.amount).toBe(2000000);
+    expect(
+      afterRevert.netWorthCategoryAllocations.find((c) => c.category === "Needs")?.amount
+    ).toBe(5500000);
+  });
+
+  it("builds Cash Flow waterfall steps rising on income and dropping on spending (including negative net)", () => {
+    const txs: TransactionRecord[] = [
+      {
+        id: "w1",
+        date: "2026-06-01",
+        merchant: "Employer",
+        category: "Salary",
+        amount: 5000000,
+        type: "income",
+        account: "BCA",
+        tags: [],
+        receipt: false,
+        source: "manual",
+        fingerprint: "w1",
+        createdAt: "2026-06-01T00:00:00Z",
+      },
+      {
+        id: "w2",
+        date: "2026-06-05",
+        merchant: "Client",
+        category: "Freelance",
+        amount: 1000000,
+        type: "income",
+        account: "BCA",
+        tags: [],
+        receipt: false,
+        source: "manual",
+        fingerprint: "w2",
+        createdAt: "2026-06-05T00:00:00Z",
+      },
+      {
+        id: "w3",
+        date: "2026-06-10",
+        merchant: "Landlord",
+        category: "Housing",
+        amount: 2000000,
+        type: "expense",
+        account: "BCA",
+        tags: [],
+        receipt: false,
+        source: "manual",
+        fingerprint: "w3",
+        createdAt: "2026-06-10T00:00:00Z",
+      },
+      {
+        id: "w4",
+        date: "2026-06-12",
+        merchant: "Market",
+        category: "Groceries",
+        amount: 1500000,
+        type: "expense",
+        account: "Cash",
+        tags: [],
+        receipt: false,
+        source: "manual",
+        fingerprint: "w4",
+        createdAt: "2026-06-12T00:00:00Z",
+      },
+    ];
+
+    const byCategory = computeCashFlowWaterfall(txs, "category");
+    expect(byCategory.map((s) => ({ label: s.label, kind: s.kind, range: s.range }))).toEqual([
+      { label: "Salary", kind: "income", range: [0, 5000000] },
+      { label: "Freelance", kind: "income", range: [5000000, 6000000] },
+      { label: "Housing", kind: "expense", range: [4000000, 6000000] },
+      { label: "Groceries", kind: "expense", range: [2500000, 4000000] },
+      { label: "Net", kind: "total", range: [0, 2500000] },
+    ]);
+
+    // Zero-crossing negative net case
+    const deficit = computeCashFlowWaterfall([
+      { ...txs[1], amount: 1000000 },
+      { ...txs[2], amount: 1500000 },
+    ]);
+    expect(deficit.map((s) => ({ kind: s.kind, range: s.range, end: s.end }))).toEqual([
+      { kind: "income", range: [0, 1000000], end: 1000000 },
+      { kind: "expense", range: [-500000, 1000000], end: -500000 },
+      { kind: "total", range: [-500000, 0], end: -500000 },
+    ]);
+
+    // Monthly mode
+    const byMonth = computeCashFlowWaterfall(txs, "month");
+    expect(byMonth).toHaveLength(3); // Jun +, Jun -, Net
+    expect(byMonth[0]).toMatchObject({ kind: "income", range: [0, 6000000] });
+    expect(byMonth[1]).toMatchObject({ kind: "expense", range: [2500000, 6000000] });
+    expect(byMonth[2]).toMatchObject({ kind: "total", range: [0, 2500000] });
   });
 });
 

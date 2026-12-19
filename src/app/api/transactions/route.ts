@@ -4,7 +4,9 @@ import {
   deleteTransactionById,
   getFullState,
   updateTransactionById,
+  upsertSettingsKeys,
 } from "@/lib/db";
+import { computeNetWorthSyncAfterTransactions } from "@/lib/format";
 import {
   normalizeTags,
   processAndInsertTransactions,
@@ -35,9 +37,15 @@ export async function POST(request: Request) {
     }
 
     const state = await getFullState();
+    const allKnownCategories = Array.from(
+      new Set([
+        ...state.settings.categories,
+        ...state.settings.incomeCategories,
+      ])
+    );
     const result = await processAndInsertTransactions(
       inputs,
-      state.settings.categories
+      allKnownCategories
     );
 
     // If a single manual transaction failed validation, return 400 with readable reason
@@ -46,6 +54,23 @@ export async function POST(request: Request) {
         { error: result.errors[0] || "Invalid transaction input." },
         { status: 400 }
       );
+    }
+
+    if (result.inserted.length > 0) {
+      const nwPatch = computeNetWorthSyncAfterTransactions({
+        settings: state.settings,
+        transactions: result.inserted,
+        direction: "apply",
+      });
+      if (nwPatch) {
+        await upsertSettingsKeys({
+          netWorthItems: nwPatch.netWorthItems,
+          assetsTotal: nwPatch.assetsTotal,
+          liabilitiesTotal: nwPatch.liabilitiesTotal,
+          netWorthConfigured: nwPatch.netWorthConfigured,
+          netWorthCategoryAllocations: nwPatch.netWorthCategoryAllocations,
+        });
+      }
     }
 
     return NextResponse.json(result, { status: result.insertedCount > 0 ? 201 : 200 });
@@ -132,12 +157,33 @@ export async function DELETE(request: Request) {
       );
     }
 
-    const deleted = await deleteTransactionById(id);
-    if (!deleted) {
+    const deletedTx = await deleteTransactionById(id);
+    if (!deletedTx) {
       return NextResponse.json(
         { error: "Transaction not found." },
         { status: 404 }
       );
+    }
+
+    if (
+      deletedTx.netWorthAllocations &&
+      deletedTx.netWorthAllocations.length > 0
+    ) {
+      const state = await getFullState();
+      const nwPatch = computeNetWorthSyncAfterTransactions({
+        settings: state.settings,
+        transactions: [deletedTx],
+        direction: "revert",
+      });
+      if (nwPatch) {
+        await upsertSettingsKeys({
+          netWorthItems: nwPatch.netWorthItems,
+          assetsTotal: nwPatch.assetsTotal,
+          liabilitiesTotal: nwPatch.liabilitiesTotal,
+          netWorthConfigured: nwPatch.netWorthConfigured,
+          netWorthCategoryAllocations: nwPatch.netWorthCategoryAllocations,
+        });
+      }
     }
 
     return NextResponse.json({ deleted: true, id });

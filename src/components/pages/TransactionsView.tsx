@@ -51,7 +51,11 @@ export function TransactionsView() {
   const currency = settings.currency;
   const timezone = settings.timezone;
   const period = settings.selectedPeriod;
-  const managedCategories = settings.categories;
+  const spendingCategories = settings.categories;
+  const incomeCategories = useMemo(
+    () => settings.incomeCategories ?? [],
+    [settings.incomeCategories]
+  );
 
   const periodFiltered = useMemo(
     () => filterTransactionsByPeriod(state!.transactions, period, timezone),
@@ -67,12 +71,12 @@ export function TransactionsView() {
   }, [settings.accounts, state]);
 
   const categoryOptions = useMemo(() => {
-    const set = new Set<string>(managedCategories);
+    const set = new Set<string>([...spendingCategories, ...incomeCategories]);
     for (const tx of state!.transactions) {
       if (tx.category) set.add(tx.category);
     }
     return Array.from(set);
-  }, [managedCategories, state]);
+  }, [spendingCategories, incomeCategories, state]);
 
   const visibleTransactions = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -259,9 +263,14 @@ export function TransactionsView() {
               <tbody className="divide-y divide-[#ECEEF5] text-sm">
                 {visibleTransactions.map((tx) => {
                   const isBusy = busyRowId === tx.id;
-                  const rowCatOptions = managedCategories.includes(tx.category)
-                    ? managedCategories
-                    : [tx.category, ...managedCategories];
+                  const baseCats =
+                    tx.type === "income"
+                      ? incomeCategories
+                      : spendingCategories;
+                  const rowCatOptions = baseCats.includes(tx.category)
+                    ? baseCats
+                    : [tx.category, ...baseCats];
+                  const nwAllocations = tx.netWorthAllocations ?? [];
                   return (
                     <tr
                       key={tx.id}
@@ -271,8 +280,21 @@ export function TransactionsView() {
                         <div className="font-semibold text-[#111827]">
                           {tx.merchant}
                         </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-[#6B7280]">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[#6B7280]">
                           <span>{formatDisplayDate(tx.date)}</span>
+                          {nwAllocations.length > 0 && (
+                            <span
+                              title={nwAllocations
+                                .map(
+                                  (a) =>
+                                    `${a.category}: ${formatCurrency(a.amount, currency)}`
+                                )
+                                .join(" · ")}
+                              className="inline-flex items-center rounded-full bg-[#F0EEFC] px-2 py-0.5 text-[11px] font-medium text-[#6558D3]"
+                            >
+                              {nwAllocations.map((a) => a.category).join(" · ")}
+                            </span>
+                          )}
                           {tx.receipt && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] px-2 py-0.5 font-medium text-[#15803D]">
                               <Paperclip className="h-3 w-3" />
@@ -375,9 +397,12 @@ export function TransactionsView() {
           <div className="divide-y divide-[#ECEEF5] md:hidden">
             {visibleTransactions.map((tx) => {
               const isBusy = busyRowId === tx.id;
-              const rowCatOptions = managedCategories.includes(tx.category)
-                ? managedCategories
-                : [tx.category, ...managedCategories];
+              const baseCats =
+                tx.type === "income" ? incomeCategories : spendingCategories;
+              const rowCatOptions = baseCats.includes(tx.category)
+                ? baseCats
+                : [tx.category, ...baseCats];
+              const nwAllocations = tx.netWorthAllocations ?? [];
 
               return (
                 <div key={tx.id} className="space-y-3 p-4">
@@ -389,6 +414,18 @@ export function TransactionsView() {
                       <p className="mt-0.5 text-xs text-[#6B7280]">
                         {formatDisplayDate(tx.date)} · {tx.account}
                       </p>
+                      {nwAllocations.length > 0 && (
+                        <p className="mt-1 text-xs font-medium text-[#6558D3]">
+                          Net worth:{" "}
+                          {nwAllocations
+                            .map((a) =>
+                              nwAllocations.length > 1
+                                ? `${a.category} (${formatCurrency(a.amount, currency)})`
+                                : a.category
+                            )
+                            .join(" · ")}
+                        </p>
+                      )}
                     </div>
                     <div className="shrink-0 text-right">
                       <p

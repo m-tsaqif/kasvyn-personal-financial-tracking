@@ -62,7 +62,12 @@ export function ImportModal() {
   const [docError, setDocError] = useState<string | null>(null);
 
   const accounts = state?.settings.accounts ?? [];
-  const categories = state?.settings.categories ?? [];
+  const categories = Array.from(
+    new Set([
+      ...(state?.settings.categories ?? []),
+      ...(state?.settings.incomeCategories ?? []),
+    ])
+  );
 
   useEffect(() => {
     if (!open) return;

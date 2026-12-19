@@ -243,7 +243,12 @@ export async function runGoogleDriveInboxSync(): Promise<DriveSyncRunResult> {
           filename: effectiveFilename,
           mimeType: effectiveMime,
           bytes,
-          knownCategories: state.settings.categories,
+          knownCategories: Array.from(
+            new Set([
+              ...state.settings.categories,
+              ...state.settings.incomeCategories,
+            ])
+          ),
           source: "google-drive",
           defaultAccount: "Drive import",
           extraTags: ["Drive import"],
@@ -257,7 +262,12 @@ export async function runGoogleDriveInboxSync(): Promise<DriveSyncRunResult> {
               account: t.account?.trim() || "Drive import",
               tags: [...(t.tags ?? []), "Drive import"],
             })),
-            state.settings.categories
+            Array.from(
+              new Set([
+                ...state.settings.categories,
+                ...state.settings.incomeCategories,
+              ])
+            )
           );
           transactionsImported += batchRes.insertedCount;
           duplicatesSkipped += batchRes.duplicateCount;

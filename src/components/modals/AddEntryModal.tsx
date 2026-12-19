@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
+  CheckCircle2,
   Loader2,
   Paperclip,
   Plus,
@@ -13,8 +14,13 @@ import {
 } from "lucide-react";
 import { Modal } from "./Modal";
 import { useKasvyn } from "../KasvynProvider";
-import { getTodayInTimezone } from "@/lib/format";
-import { MAX_FILE_BYTES, type TransactionType } from "@/lib/types";
+import { formatCurrency, getTodayInTimezone } from "@/lib/format";
+import {
+  MAX_FILE_BYTES,
+  buildDefaultNetWorthCategoryAllocations,
+  type TransactionNetWorthAllocation,
+  type TransactionType,
+} from "@/lib/types";
 
 export function AddEntryModal() {
   const {
@@ -33,6 +39,10 @@ export function AddEntryModal() {
   const [date, setDate] = useState("");
   const [category, setCategory] = useState("");
   const [account, setAccount] = useState("");
+  const [expenseNwCategory, setExpenseNwCategory] = useState("");
+  const [incomeNwAllocations, setIncomeNwAllocations] = useState<
+    Record<string, string>
+  >({});
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [newTagInput, setNewTagInput] = useState("");
   const [hasReceipt, setHasReceipt] = useState(false);
@@ -40,10 +50,48 @@ export function AddEntryModal() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const categories = state?.settings.categories ?? [];
+  const spendingCategories = state?.settings.categories ?? [];
+  const incomeCategories = state?.settings.incomeCategories ?? [];
   const accounts = state?.settings.accounts ?? [];
   const allTags = state?.tags.map((t) => t.name) ?? [];
   const timezone = state?.settings.timezone ?? "Asia/Jakarta";
+  const currency = state?.settings.currency ?? "IDR";
+
+  const netWorthCategories = useMemo(() => {
+    const saved = state?.settings.netWorthCategoryAllocations;
+    const list =
+      saved && saved.length > 0
+        ? saved
+        : buildDefaultNetWorthCategoryAllocations();
+    return list.map((item) => item.category);
+  }, [state?.settings.netWorthCategoryAllocations]);
+
+  const activeCategoryOptions =
+    type === "income" ? incomeCategories : spendingCategories;
+
+  const parsedAmountNum = useMemo(() => {
+    const n = Number(amount);
+    return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+  }, [amount]);
+
+  const incomeAllocationStats = useMemo(() => {
+    let allocated = 0;
+    for (const cat of netWorthCategories) {
+      const raw = (incomeNwAllocations[cat] ?? "").trim();
+      if (!raw) continue;
+      const val = Number(raw);
+      if (Number.isFinite(val) && val > 0) {
+        allocated += val;
+      }
+    }
+    allocated = Math.round(allocated * 100) / 100;
+    const remaining = Math.round((parsedAmountNum - allocated) * 100) / 100;
+    const overBy =
+      parsedAmountNum > 0
+        ? Math.max(0, Math.round((allocated - parsedAmountNum) * 100) / 100)
+        : 0;
+    return { allocated, remaining, overBy };
+  }, [netWorthCategories, incomeNwAllocations, parsedAmountNum]);
 
   // Reset cleanly every time dialog opens (never prefill fake amount or merchant)
   useEffect(() => {
@@ -52,8 +100,14 @@ export function AddEntryModal() {
     setAmount("");
     setMerchant("");
     setDate(getTodayInTimezone(timezone));
-    setCategory(categories[0] ?? "Needs review");
+    setCategory(spendingCategories[0] ?? "Needs review");
     setAccount(accounts[0] ?? "");
+    setExpenseNwCategory(netWorthCategories[0] ?? "Needs");
+    const emptyAlloc: Record<string, string> = {};
+    for (const cat of netWorthCategories) {
+      emptyAlloc[cat] = "";
+    }
+    setIncomeNwAllocations(emptyAlloc);
     setSelectedTags([]);
     setNewTagInput("");
     setHasReceipt(false);
@@ -62,6 +116,20 @@ export function AddEntryModal() {
     setSaving(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [addEntryOpen]);
+
+  function handleFillRemainingIncomeCategory(cat: string) {
+    if (parsedAmountNum <= 0 || incomeAllocationStats.remaining <= 0.005) {
+      return;
+    }
+    setError(null);
+    setIncomeNwAllocations((prev) => {
+      const cur = Number((prev[cat] ?? "").trim() || "0");
+      const safeCur = Number.isFinite(cur) && cur >= 0 ? cur : 0;
+      const next =
+        Math.round((safeCur + incomeAllocationStats.remaining) * 100) / 100;
+      return { ...prev, [cat]: String(next) };
+    });
+  }
 
   function toggleTag(tagName: string) {
     setSelectedTags((prev) =>
@@ -113,6 +181,43 @@ export function AddEntryModal() {
       return;
     }
 
+    let netWorthAllocations: TransactionNetWorthAllocation[] = [];
+    if (type === "expense") {
+      if (expenseNwCategory && expenseNwCategory !== "__none__") {
+        netWorthAllocations = [
+          {
+            category: expenseNwCategory,
+            amount: Math.round(parsedAmount * 100) / 100,
+          },
+        ];
+      }
+    } else {
+      let totalAlloc = 0;
+      for (const cat of netWorthCategories) {
+        const raw = (incomeNwAllocations[cat] ?? "").trim();
+        if (!raw) continue;
+        const val = Number(raw);
+        if (!Number.isFinite(val) || val < 0) {
+          setError(
+            `Enter a valid non-negative Net Worth allocation for "${cat}".`
+          );
+          return;
+        }
+        if (val > 0) {
+          const rounded = Math.round(val * 100) / 100;
+          totalAlloc += rounded;
+          netWorthAllocations.push({ category: cat, amount: rounded });
+        }
+      }
+      totalAlloc = Math.round(totalAlloc * 100) / 100;
+      if (totalAlloc > parsedAmount + 0.005) {
+        setError(
+          `Net worth category allocation (${formatCurrency(totalAlloc, currency)}) cannot exceed the income amount (${formatCurrency(parsedAmount, currency)}).`
+        );
+        return;
+      }
+    }
+
     setSaving(true);
     try {
       const result = await createTransactions({
@@ -120,11 +225,13 @@ export function AddEntryModal() {
         amount: parsedAmount,
         merchant: merchant.trim(),
         date,
-        category: category || "Needs review",
+        category:
+          category || (type === "income" ? "Other Income" : "Needs review"),
         account: account || "Imported account",
         tags: selectedTags,
         receipt: hasReceipt,
         source: "manual",
+        netWorthAllocations,
       });
 
       if (result.duplicateCount > 0 && result.insertedCount === 0) {
@@ -173,7 +280,11 @@ export function AddEntryModal() {
             type="button"
             role="radio"
             aria-checked={type === "expense"}
-            onClick={() => setType("expense")}
+            onClick={() => {
+              setType("expense");
+              setCategory(spendingCategories[0] ?? "Needs review");
+              setError(null);
+            }}
             className={`min-h-[44px] rounded-[10px] text-sm font-semibold transition ${
               type === "expense"
                 ? "bg-white text-[#C2410C] shadow-sm"
@@ -188,7 +299,8 @@ export function AddEntryModal() {
             aria-checked={type === "income"}
             onClick={() => {
               setType("income");
-              if (categories.includes("Income")) setCategory("Income");
+              setCategory(incomeCategories[0] ?? "Salary");
+              setError(null);
             }}
             className={`min-h-[44px] rounded-[10px] text-sm font-semibold transition ${
               type === "income"
@@ -267,7 +379,7 @@ export function AddEntryModal() {
               htmlFor="entry-category"
               className="mb-1.5 block text-sm font-medium text-[#111827]"
             >
-              Category
+              {type === "income" ? "Income category" : "Spending category"}
             </label>
             <select
               id="entry-category"
@@ -275,10 +387,12 @@ export function AddEntryModal() {
               onChange={(e) => setCategory(e.target.value)}
               className="ledger-input"
             >
-              {categories.length === 0 ? (
-                <option value="Needs review">Needs review</option>
+              {activeCategoryOptions.length === 0 ? (
+                <option value={type === "income" ? "Other Income" : "Needs review"}>
+                  {type === "income" ? "Other Income" : "Needs review"}
+                </option>
               ) : (
-                categories.map((cat) => (
+                activeCategoryOptions.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>
@@ -329,6 +443,155 @@ export function AddEntryModal() {
             )}
           </div>
         </div>
+
+        {/* Net Worth Category Selector (Expense dropdown / Income split allocation) */}
+        {type === "expense" ? (
+          <div>
+            <label
+              htmlFor="entry-nw-category"
+              className="mb-1.5 flex items-center justify-between gap-2 text-sm font-medium text-[#111827]"
+            >
+              <span>
+                Category{" "}
+                <span className="font-normal text-[#6B7280]">(Net worth)</span>
+              </span>
+              <Link
+                href="/settings#net-worth-categories"
+                onClick={() => setAddEntryOpen(false)}
+                className="text-xs font-semibold text-[#6558D3] hover:underline"
+              >
+                Manage
+              </Link>
+            </label>
+            <select
+              id="entry-nw-category"
+              value={expenseNwCategory}
+              onChange={(e) => setExpenseNwCategory(e.target.value)}
+              className="ledger-input"
+            >
+              {netWorthCategories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+              <option value="__none__">None (do not adjust Net Worth)</option>
+            </select>
+            <p className="mt-1 text-xs text-[#6B7280]">
+              Deducts this expense from the selected account and Net Worth
+              category balance.
+            </p>
+          </div>
+        ) : (
+          <div className="rounded-[12px] border border-[#E6E8F0] bg-[#FAFBFD] p-3.5">
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-medium text-[#111827]">
+                  Category{" "}
+                  <span className="font-normal text-[#6B7280]">
+                    (Net worth allocation)
+                  </span>
+                </p>
+                <p className="text-xs text-[#6B7280]">
+                  Choose how much of this income goes into each Net Worth
+                  category.
+                </p>
+              </div>
+              {parsedAmountNum > 0 && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums ${
+                    incomeAllocationStats.overBy > 0.005
+                      ? "bg-[#FEF2F2] text-[#DC2626]"
+                      : Math.abs(incomeAllocationStats.remaining) <= 0.005 &&
+                          incomeAllocationStats.allocated > 0
+                        ? "bg-[#DCFCE7] text-[#15803D]"
+                        : "bg-[#F0EEFC] text-[#6558D3]"
+                  }`}
+                >
+                  {incomeAllocationStats.overBy > 0.005 ? (
+                    <>
+                      Over by{" "}
+                      {formatCurrency(incomeAllocationStats.overBy, currency)}
+                    </>
+                  ) : Math.abs(incomeAllocationStats.remaining) <= 0.005 &&
+                    incomeAllocationStats.allocated > 0 ? (
+                    <>
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      100% allocated
+                    </>
+                  ) : (
+                    <>
+                      Remaining:{" "}
+                      {formatCurrency(
+                        Math.max(0, incomeAllocationStats.remaining),
+                        currency
+                      )}
+                    </>
+                  )}
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              {netWorthCategories.map((cat) => {
+                const rawVal = incomeNwAllocations[cat] ?? "";
+                const num = Number(rawVal.trim() || "0");
+                const safeNum = Number.isFinite(num) && num >= 0 ? num : 0;
+                const pct =
+                  parsedAmountNum > 0
+                    ? Math.round((safeNum / parsedAmountNum) * 1000) / 10
+                    : 0;
+                return (
+                  <div
+                    key={cat}
+                    className="flex items-center justify-between gap-2 rounded-[10px] border border-[#E6E8F0] bg-white px-3 py-2"
+                  >
+                    <label
+                      htmlFor={`entry-income-nw-${cat}`}
+                      className="flex min-w-0 items-center gap-2 text-sm font-medium text-[#111827]"
+                    >
+                      <span className="truncate">{cat}</span>
+                      {parsedAmountNum > 0 && safeNum > 0 && (
+                        <span className="shrink-0 rounded-full bg-[#F0EEFC] px-2 py-0.5 text-[11px] font-semibold text-[#6558D3] tabular-nums">
+                          {pct.toFixed(0)}%
+                        </span>
+                      )}
+                    </label>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <input
+                        id={`entry-income-nw-${cat}`}
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={rawVal}
+                        onChange={(e) =>
+                          setIncomeNwAllocations((prev) => ({
+                            ...prev,
+                            [cat]: e.target.value,
+                          }))
+                        }
+                        placeholder="0"
+                        className="ledger-input h-9 w-32 py-1 text-right text-sm font-semibold tabular-nums sm:w-36"
+                      />
+                      {parsedAmountNum > 0 &&
+                        incomeAllocationStats.remaining > 0.005 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleFillRemainingIncomeCategory(cat)
+                            }
+                            title={`Fill remaining ${formatCurrency(incomeAllocationStats.remaining, currency)} into ${cat}`}
+                            className="ledger-btn-secondary min-h-[36px] shrink-0 whitespace-nowrap px-2.5 py-1 text-xs"
+                          >
+                            + Fill
+                          </button>
+                        )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Tags selector + simple name-only add tag */}
         <div>

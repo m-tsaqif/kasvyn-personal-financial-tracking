@@ -4,7 +4,7 @@ export const MAX_DOCUMENTS_RETURNED = 100;
 export const MAX_PROCESSED_DRIVE_IDS = 5000;
 export const WIPE_CONFIRMATION_VALUE = "DELETE ALL KASVYN DATA";
 
-export const STARTER_CATEGORIES: string[] = [
+export const STARTER_SPENDING_CATEGORIES: string[] = [
   "Housing",
   "Groceries",
   "Shopping",
@@ -15,9 +15,24 @@ export const STARTER_CATEGORIES: string[] = [
   "Insurance",
   "Health",
   "Entertainment",
-  "Income",
   "Needs review",
   "Other",
+];
+
+export const STARTER_INCOME_CATEGORIES: string[] = [
+  "Salary",
+  "Freelance",
+  "Business",
+  "Bonus",
+  "Investment Returns",
+  "Gift",
+  "Other Income",
+];
+
+// Combined lookup list preserved for backwards compatibility
+export const STARTER_CATEGORIES: string[] = [
+  ...STARTER_SPENDING_CATEGORIES,
+  "Income",
 ];
 
 export const STARTER_ACCOUNTS: string[] = [
@@ -99,6 +114,11 @@ export type DocumentSource = "upload" | "google-drive";
 export type Cadence = "weekly" | "biweekly" | "monthly" | "quarterly" | "annual";
 export type DetectionConfidence = "high" | "likely";
 
+export interface TransactionNetWorthAllocation {
+  category: string;
+  amount: number;
+}
+
 export interface TransactionRecord {
   id: string;
   date: string; // YYYY-MM-DD
@@ -112,6 +132,7 @@ export interface TransactionRecord {
   source: string;
   fingerprint: string;
   createdAt: string;
+  netWorthAllocations?: TransactionNetWorthAllocation[];
 }
 
 export interface TransactionInput {
@@ -124,6 +145,7 @@ export interface TransactionInput {
   tags?: string[];
   receipt?: boolean;
   source?: string;
+  netWorthAllocations?: TransactionNetWorthAllocation[];
 }
 
 export interface TagRecord {
@@ -230,6 +252,7 @@ export interface DriveSyncMeta {
 
 export interface KasvynSettings {
   categories: string[];
+  incomeCategories: string[];
   accounts: string[];
   goals: GoalItem[];
   budgets: BudgetItem[];
@@ -263,6 +286,7 @@ export interface KasvynStatePayload {
 
 export interface PreferencesUpdatePayload {
   categories?: string[];
+  incomeCategories?: string[];
   accounts?: string[];
   tags?: string[];
   rules?: RuleRecord[];

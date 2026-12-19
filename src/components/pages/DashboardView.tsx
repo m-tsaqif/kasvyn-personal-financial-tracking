@@ -3,12 +3,13 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  Area,
-  AreaChart,
+  Bar,
+  BarChart,
   CartesianGrid,
   Cell,
   Pie,
   PieChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -33,7 +34,8 @@ import {
 import { useKasvyn } from "../KasvynProvider";
 import { PeriodSelector } from "../PeriodSelector";
 import {
-  computeCashFlowSeries,
+  computeCashFlowWaterfall,
+  computeIncomeByCategory,
   computeNetWorthBreakdown,
   computeNetWorthCategoryAllocationBreakdown,
   computePeriodMetrics,
@@ -41,6 +43,7 @@ import {
   filterTransactionsByPeriod,
   formatCurrency,
   formatDisplayDate,
+  type CashFlowWaterfallStep,
 } from "@/lib/format";
 import { PERIOD_LABELS } from "@/lib/types";
 
@@ -52,6 +55,17 @@ const DONUT_COLORS = [
   "#9333EA",
   "#0891B2",
   "#D97706",
+  "#64748B",
+];
+
+const INCOME_DONUT_COLORS = [
+  "#15803D",
+  "#0891B2",
+  "#6558D3",
+  "#2563EB",
+  "#16A34A",
+  "#0D9488",
+  "#7C3AED",
   "#64748B",
 ];
 
@@ -85,6 +99,9 @@ export function DashboardView() {
   const [nwAccountTab, setNwAccountTab] = useState<"asset" | "liability">(
     "asset"
   );
+  const [cashFlowMode, setCashFlowMode] = useState<"category" | "month">(
+    "category"
+  );
 
   const settings = state!.settings;
   const transactions = state!.transactions;
@@ -103,8 +120,13 @@ export function DashboardView() {
     [transactions, period, timezone]
   );
 
-  const cashFlowSeries = useMemo(
-    () => computeCashFlowSeries(periodTransactions),
+  const cashFlowWaterfall = useMemo(
+    () => computeCashFlowWaterfall(periodTransactions, cashFlowMode),
+    [periodTransactions, cashFlowMode]
+  );
+
+  const incomeCategorySlices = useMemo(
+    () => computeIncomeByCategory(periodTransactions),
     [periodTransactions]
   );
 
@@ -311,11 +333,11 @@ export function DashboardView() {
               <span className="text-sm font-medium text-[#4B5563]">
                 Spending
               </span>
-              <span className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-[#FFEDD5] text-[#C2410C]">
+              <span className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-[#FEE2E2] text-[#DC2626]">
                 <TrendingDown className="h-4 w-4" />
               </span>
             </div>
-            <div className="mt-3 text-2xl font-bold tracking-tight text-[#111827]">
+            <div className="mt-3 text-2xl font-bold tracking-tight text-[#DC2626]">
               {formatCurrency(metrics.spending, currency)}
             </div>
           </div>
@@ -326,7 +348,7 @@ export function DashboardView() {
                 className={`inline-flex items-center gap-1 font-semibold ${
                   metrics.spendingChangePct <= 0
                     ? "text-[#15803D]"
-                    : "text-[#C2410C]"
+                    : "text-[#DC2626]"
                 }`}
               >
                 {metrics.spendingChangePct > 0 ? (
@@ -377,34 +399,73 @@ export function DashboardView() {
         </div>
       </section>
 
-      {/* Charts Row */}
-      <section className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-        {/* Cash Flow Chart */}
-        <div className="ledger-card p-5 xl:col-span-7">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      {/* Cash Flow Waterfall Row */}
+      <section aria-label="Cash flow">
+        <div className="ledger-card p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-semibold text-[#111827]">
                 Cash flow
               </h2>
               <p className="text-xs text-[#6B7280]">
-                Monthly income vs. expenses (up to 7 months in period)
+                Waterfall bridge — income rises in green, spending drops in red
+                ({PERIOD_LABELS[period].toLowerCase()})
               </p>
             </div>
-            {cashFlowSeries.length > 0 && (
-              <div className="flex items-center gap-4 text-xs font-medium text-[#4B5563]">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#6558D3]" />
-                  Income
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#EA580C]" />
-                  Expenses
-                </span>
+            {cashFlowWaterfall.length > 0 && (
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-3.5 text-xs font-medium text-[#4B5563]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#16A34A]" />
+                    Income (+)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#DC2626]" />
+                    Spending (−)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#6558D3]" />
+                    Net
+                  </span>
+                </div>
+
+                <div
+                  role="tablist"
+                  aria-label="Cash flow waterfall grouping"
+                  className="inline-flex rounded-[10px] bg-[#F3F4F8] p-1 text-xs font-semibold"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={cashFlowMode === "category"}
+                    onClick={() => setCashFlowMode("category")}
+                    className={`min-h-[30px] rounded-[8px] px-2.5 transition ${
+                      cashFlowMode === "category"
+                        ? "bg-white text-[#111827] shadow-sm"
+                        : "text-[#4B5563] hover:text-[#111827]"
+                    }`}
+                  >
+                    By category
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={cashFlowMode === "month"}
+                    onClick={() => setCashFlowMode("month")}
+                    className={`min-h-[30px] rounded-[8px] px-2.5 transition ${
+                      cashFlowMode === "month"
+                        ? "bg-white text-[#111827] shadow-sm"
+                        : "text-[#4B5563] hover:text-[#111827]"
+                    }`}
+                  >
+                    By month
+                  </button>
+                </div>
               </div>
             )}
           </div>
 
-          {cashFlowSeries.length === 0 ? (
+          {cashFlowWaterfall.length === 0 ? (
             <div className="flex min-h-[250px] flex-col items-center justify-center rounded-[12px] border border-dashed border-[#D8DCE8] bg-[#F9FAFD] p-6 text-center">
               <p className="text-sm font-medium text-[#4B5563]">
                 Import or add transactions to see cash flow.
@@ -429,71 +490,206 @@ export function DashboardView() {
               </div>
             </div>
           ) : (
-            <div className="h-[260px] w-full">
+            <div className="h-[280px] w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart
-                  data={cashFlowSeries}
-                  margin={{ top: 10, right: 12, left: 4, bottom: 0 }}
+                <BarChart
+                  data={cashFlowWaterfall}
+                  margin={{ top: 12, right: 16, left: 6, bottom: 8 }}
                 >
-                  <defs>
-                    <linearGradient id="incomeGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#6558D3" stopOpacity={0.25} />
-                      <stop offset="95%" stopColor="#6558D3" stopOpacity={0} />
-                    </linearGradient>
-                    <linearGradient id="spendGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#EA580C" stopOpacity={0.2} />
-                      <stop offset="95%" stopColor="#EA580C" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#ECEEF5" />
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    stroke="#ECEEF5"
+                    vertical={false}
+                  />
                   <XAxis
                     dataKey="label"
                     tick={{ fontSize: 12, fill: "#4B5563" }}
                     axisLine={false}
                     tickLine={false}
+                    interval={0}
                   />
                   <YAxis
                     tick={{ fontSize: 12, fill: "#4B5563" }}
                     axisLine={false}
                     tickLine={false}
-                    width={72}
+                    width={76}
                     tickFormatter={(v) =>
                       formatCurrency(Number(v), currency, { compact: true })
                     }
                   />
+                  <ReferenceLine y={0} stroke="#CBD5E1" strokeWidth={1.5} />
                   <Tooltip
-                    formatter={(val, name) => [
-                      formatCurrency(Number(val), currency),
-                      name === "income" ? "Income" : "Expenses",
-                    ]}
-                    contentStyle={{
-                      borderRadius: "12px",
-                      border: "1px solid #E6E8F0",
-                      fontSize: "13px",
+                    cursor={{ fill: "#F3F4F8", opacity: 0.6 }}
+                    content={({ active, payload }) => {
+                      if (!active || !payload || payload.length === 0) {
+                        return null;
+                      }
+                      const step = payload[0]
+                        ?.payload as CashFlowWaterfallStep | undefined;
+                      if (!step) return null;
+                      const isPos = step.delta >= 0;
+                      return (
+                        <div className="rounded-[12px] border border-[#E6E8F0] bg-white px-3.5 py-2.5 text-xs shadow-md">
+                          <p className="font-semibold text-[#111827]">
+                            {step.fullLabel}
+                          </p>
+                          <p
+                            className={`mt-1 text-sm font-bold tabular-nums ${
+                              step.kind === "income"
+                                ? "text-[#15803D]"
+                                : step.kind === "expense"
+                                  ? "text-[#DC2626]"
+                                  : isPos
+                                    ? "text-[#6558D3]"
+                                    : "text-[#DC2626]"
+                            }`}
+                          >
+                            {step.kind === "income"
+                              ? `+${formatCurrency(step.delta, currency)}`
+                              : step.kind === "expense"
+                                ? `-${formatCurrency(Math.abs(step.delta), currency)}`
+                                : formatCurrency(step.delta, currency, {
+                                    signed: "auto",
+                                  })}
+                          </p>
+                          {step.kind !== "total" && (
+                            <p className="mt-0.5 text-[#6B7280] tabular-nums">
+                              Running net:{" "}
+                              <strong className="text-[#111827]">
+                                {formatCurrency(step.end, currency, {
+                                  signed: "auto",
+                                })}
+                              </strong>
+                            </p>
+                          )}
+                        </div>
+                      );
                     }}
                   />
-                  <Area
-                    type="monotone"
-                    dataKey="income"
-                    stroke="#6558D3"
-                    strokeWidth={2.5}
-                    fill="url(#incomeGrad)"
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="spending"
-                    stroke="#EA580C"
-                    strokeWidth={2.5}
-                    fill="url(#spendGrad)"
-                  />
-                </AreaChart>
+                  <Bar
+                    dataKey="range"
+                    radius={[6, 6, 6, 6]}
+                    maxBarSize={54}
+                  >
+                    {cashFlowWaterfall.map((step) => {
+                      const fill =
+                        step.kind === "income"
+                          ? "#16A34A"
+                          : step.kind === "expense"
+                            ? "#DC2626"
+                            : step.delta >= 0
+                              ? "#6558D3"
+                              : "#B91C1C";
+                      return <Cell key={step.id} fill={fill} />;
+                    })}
+                  </Bar>
+                </BarChart>
               </ResponsiveContainer>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Income by Category & Spending by Category Row */}
+      <section
+        aria-label="Income and spending by category"
+        className="grid grid-cols-1 gap-5 xl:grid-cols-2"
+      >
+        {/* Income by Category Donut */}
+        <div className="ledger-card p-5">
+          <div className="mb-4">
+            <h2 className="text-base font-semibold text-[#111827]">
+              Income by category
+            </h2>
+            <p className="text-xs text-[#6B7280]">
+              Income distribution for {PERIOD_LABELS[period].toLowerCase()}
+            </p>
+          </div>
+
+          {incomeCategorySlices.length === 0 ? (
+            <div className="flex min-h-[250px] flex-col items-center justify-center rounded-[12px] border border-dashed border-[#D8DCE8] bg-[#F9FAFD] p-6 text-center">
+              <p className="text-sm font-medium text-[#4B5563]">
+                No income transactions in this period yet.
+              </p>
+              <p className="mt-1 text-xs text-[#6B7280]">
+                Income you add or import will be grouped automatically by
+                category.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 items-center gap-4 sm:grid-cols-2">
+              <div className="h-[210px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={incomeCategorySlices}
+                      dataKey="amount"
+                      nameKey="category"
+                      innerRadius={56}
+                      outerRadius={86}
+                      paddingAngle={2}
+                    >
+                      {incomeCategorySlices.map((slice, idx) => (
+                        <Cell
+                          key={slice.category}
+                          fill={
+                            INCOME_DONUT_COLORS[
+                              idx % INCOME_DONUT_COLORS.length
+                            ]
+                          }
+                        />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      formatter={(val) => formatCurrency(Number(val), currency)}
+                      contentStyle={{
+                        borderRadius: "12px",
+                        border: "1px solid #E6E8F0",
+                        fontSize: "13px",
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+
+              <ul
+                aria-label="Category income breakdown"
+                className="space-y-2.5 text-xs"
+              >
+                {incomeCategorySlices.slice(0, 6).map((slice, idx) => (
+                  <li
+                    key={slice.category}
+                    className="flex items-center justify-between gap-2"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{
+                          backgroundColor:
+                            INCOME_DONUT_COLORS[
+                              idx % INCOME_DONUT_COLORS.length
+                            ],
+                        }}
+                      />
+                      <span className="truncate font-medium text-[#111827]">
+                        {slice.category}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right tabular-nums text-[#4B5563]">
+                      <strong className="text-[#111827]">
+                        {formatCurrency(slice.amount, currency)}
+                      </strong>{" "}
+                      ({slice.percentage.toFixed(0)}%)
+                    </span>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
         </div>
 
         {/* Spending by Category Donut */}
-        <div className="ledger-card p-5 xl:col-span-5">
+        <div className="ledger-card p-5">
           <div className="mb-4">
             <h2 className="text-base font-semibold text-[#111827]">
               Spending by category
@@ -565,7 +761,7 @@ export function DashboardView() {
                         {slice.category}
                       </span>
                     </span>
-                    <span className="shrink-0 text-right text-[#4B5563]">
+                    <span className="shrink-0 text-right tabular-nums text-[#4B5563]">
                       <strong className="text-[#111827]">
                         {formatCurrency(slice.amount, currency)}
                       </strong>{" "}

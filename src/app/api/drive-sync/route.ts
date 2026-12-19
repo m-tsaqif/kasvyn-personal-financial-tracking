@@ -105,7 +105,12 @@ export async function POST(request: Request) {
 
       const txRes = await processAndInsertTransactions(
         normalizedTxs,
-        state.settings.categories
+        Array.from(
+          new Set([
+            ...state.settings.categories,
+            ...state.settings.incomeCategories,
+          ])
+        )
       );
       transactionsImported += txRes.insertedCount;
       duplicatesSkipped += txRes.duplicateCount;

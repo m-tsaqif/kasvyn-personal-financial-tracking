@@ -7,6 +7,7 @@ import { isValidIsoDate } from "./format";
 import type {
   RuleRecord,
   TransactionInput,
+  TransactionNetWorthAllocation,
   TransactionRecord,
   TransactionType,
 } from "./types";
@@ -100,6 +101,25 @@ export function validateTransactionInput(
   const tags = normalizeTags(raw.tags);
   const receipt = Boolean(raw.receipt);
 
+  const netWorthAllocations: TransactionNetWorthAllocation[] = [];
+  if (Array.isArray(raw.netWorthAllocations)) {
+    const merged = new Map<string, { category: string; amount: number }>();
+    for (const entry of raw.netWorthAllocations) {
+      const cat =
+        typeof entry?.category === "string" ? entry.category.trim() : "";
+      const amt = Number(entry?.amount);
+      if (!cat || !Number.isFinite(amt) || amt <= 0) continue;
+      const key = cat.toLowerCase();
+      const prev = merged.get(key);
+      if (prev) {
+        prev.amount = Math.round((prev.amount + amt) * 100) / 100;
+      } else {
+        merged.set(key, { category: cat, amount: Math.round(amt * 100) / 100 });
+      }
+    }
+    netWorthAllocations.push(...merged.values());
+  }
+
   return {
     valid: true,
     data: {
@@ -112,6 +132,7 @@ export function validateTransactionInput(
       tags,
       receipt,
       source,
+      netWorthAllocations,
     },
   };
 }
@@ -366,6 +387,7 @@ export async function processAndInsertTransactions(
       receipt: enriched.receipt,
       source: enriched.source,
       fingerprint: item.fingerprint,
+      netWorthAllocations: enriched.netWorthAllocations,
       createdAt: nowIso,
     });
   }

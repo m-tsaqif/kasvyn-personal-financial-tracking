@@ -55,6 +55,18 @@ export async function PUT(request: Request) {
       settingsUpdates.categories = normalizeStringListCaseInsensitive(body.categories);
     }
 
+    if (body.incomeCategories !== undefined) {
+      if (!Array.isArray(body.incomeCategories)) {
+        return NextResponse.json(
+          { error: "incomeCategories must be an array." },
+          { status: 400 }
+        );
+      }
+      settingsUpdates.incomeCategories = normalizeStringListCaseInsensitive(
+        body.incomeCategories
+      );
+    }
+
     if (body.accounts !== undefined) {
       if (!Array.isArray(body.accounts)) {
         return NextResponse.json({ error: "accounts must be an array." }, { status: 400 });

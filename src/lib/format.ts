@@ -1,6 +1,8 @@
 import {
   CURRENCY_OPTIONS,
+  buildDefaultNetWorthCategoryAllocations,
   type CurrencyCode,
+  type KasvynSettings,
   type NetWorthCategoryAllocation,
   type NetWorthItem,
   type PeriodKey,
@@ -391,6 +393,182 @@ export function computeSpendingByCategory(
     .sort((a, b) => b.amount - a.amount);
 }
 
+export function computeIncomeByCategory(
+  periodTransactions: TransactionRecord[]
+): CategorySlice[] {
+  const incomes = periodTransactions.filter((t) => t.type === "income");
+  if (incomes.length === 0) return [];
+  const totals = new Map<string, number>();
+  let grandTotal = 0;
+
+  for (const tx of incomes) {
+    const cat = tx.category?.trim() || "Other Income";
+    totals.set(cat, (totals.get(cat) ?? 0) + tx.amount);
+    grandTotal += tx.amount;
+  }
+
+  if (grandTotal <= 0) return [];
+
+  return Array.from(totals.entries())
+    .map(([category, amount]) => ({
+      category,
+      amount: Math.round(amount * 100) / 100,
+      percentage: Math.round((amount / grandTotal) * 1000) / 10,
+    }))
+    .sort((a, b) => b.amount - a.amount);
+}
+
+export type WaterfallStepKind = "income" | "expense" | "total";
+
+export interface CashFlowWaterfallStep {
+  id: string;
+  label: string;
+  fullLabel: string;
+  kind: WaterfallStepKind;
+  delta: number;
+  start: number;
+  end: number;
+  range: [number, number];
+}
+
+function truncateWaterfallLabel(text: string, maxLen = 14): string {
+  if (text.length <= maxLen) return text;
+  return `${text.slice(0, maxLen - 1)}…`;
+}
+
+function collapseTopSlices(
+  slices: CategorySlice[],
+  maxItems: number,
+  otherLabel: string
+): Array<{ category: string; amount: number }> {
+  if (slices.length <= maxItems) {
+    return slices.map((s) => ({ category: s.category, amount: s.amount }));
+  }
+  const head = slices
+    .slice(0, maxItems - 1)
+    .map((s) => ({ category: s.category, amount: s.amount }));
+  const restAmount =
+    Math.round(
+      slices.slice(maxItems - 1).reduce((acc, s) => acc + s.amount, 0) * 100
+    ) / 100;
+  if (restAmount > 0) {
+    head.push({ category: otherLabel, amount: restAmount });
+  }
+  return head;
+}
+
+/**
+ * Builds waterfall bridge steps where Income steps rise upward (green) and
+ * Spending steps drop downward (red), ending in a Net Cash Flow summary bar.
+ */
+export function computeCashFlowWaterfall(
+  periodTransactions: TransactionRecord[],
+  mode: "category" | "month" = "category"
+): CashFlowWaterfallStep[] {
+  if (periodTransactions.length === 0) return [];
+
+  const steps: CashFlowWaterfallStep[] = [];
+  let running = 0;
+
+  if (mode === "month") {
+    const monthly = computeCashFlowSeries(periodTransactions);
+    if (monthly.length === 0) return [];
+
+    for (const m of monthly) {
+      const shortMonth = m.label.split(" ")[0] || m.label;
+      if (m.income > 0) {
+        const start = running;
+        const end = Math.round((running + m.income) * 100) / 100;
+        steps.push({
+          id: `inc-${m.monthKey}`,
+          label: `${shortMonth} +`,
+          fullLabel: `${m.label} — Income`,
+          kind: "income",
+          delta: m.income,
+          start,
+          end,
+          range: [Math.min(start, end), Math.max(start, end)],
+        });
+        running = end;
+      }
+      if (m.spending > 0) {
+        const start = running;
+        const end = Math.round((running - m.spending) * 100) / 100;
+        steps.push({
+          id: `exp-${m.monthKey}`,
+          label: `${shortMonth} −`,
+          fullLabel: `${m.label} — Spending`,
+          kind: "expense",
+          delta: -m.spending,
+          start,
+          end,
+          range: [Math.min(start, end), Math.max(start, end)],
+        });
+        running = end;
+      }
+    }
+  } else {
+    const incomeSlices = collapseTopSlices(
+      computeIncomeByCategory(periodTransactions),
+      5,
+      "Other income"
+    );
+    const spendingSlices = collapseTopSlices(
+      computeSpendingByCategory(periodTransactions),
+      6,
+      "Other spending"
+    );
+
+    for (const slice of incomeSlices) {
+      const start = running;
+      const end = Math.round((running + slice.amount) * 100) / 100;
+      steps.push({
+        id: `inc-${slice.category}`,
+        label: truncateWaterfallLabel(slice.category),
+        fullLabel: `${slice.category} (Income)`,
+        kind: "income",
+        delta: slice.amount,
+        start,
+        end,
+        range: [Math.min(start, end), Math.max(start, end)],
+      });
+      running = end;
+    }
+
+    for (const slice of spendingSlices) {
+      const start = running;
+      const end = Math.round((running - slice.amount) * 100) / 100;
+      steps.push({
+        id: `exp-${slice.category}`,
+        label: truncateWaterfallLabel(slice.category),
+        fullLabel: `${slice.category} (Spending)`,
+        kind: "expense",
+        delta: -slice.amount,
+        start,
+        end,
+        range: [Math.min(start, end), Math.max(start, end)],
+      });
+      running = end;
+    }
+  }
+
+  if (steps.length === 0) return [];
+
+  const finalNet = Math.round(running * 100) / 100;
+  steps.push({
+    id: "net-cash-flow",
+    label: "Net",
+    fullLabel: "Net Cash Flow",
+    kind: "total",
+    delta: finalNet,
+    start: 0,
+    end: finalNet,
+    range: [Math.min(0, finalNet), Math.max(0, finalNet)],
+  });
+
+  return steps;
+}
+
 export function getMonthKeyForBudget(
   selectedPeriod: PeriodKey,
   timezone = "Asia/Jakarta",
@@ -571,5 +749,156 @@ export function computeNetWorthCategoryAllocationBreakdown(
     remaining,
     overAllocatedBy,
     slices,
+  };
+}
+
+export interface NetWorthSyncPatch {
+  netWorthItems: NetWorthItem[];
+  assetsTotal: number;
+  liabilitiesTotal: number;
+  netWorthConfigured: boolean;
+  netWorthCategoryAllocations: NetWorthCategoryAllocation[];
+}
+
+/**
+ * Pure helper that applies (or reverts on delete) manual transaction deltas
+ * against the user's Net Worth account balances and Net Worth category buckets.
+ * Only transactions carrying explicit netWorthAllocations trigger a sync patch,
+ * so historical CSV / Drive imports never unexpectedly alter current balances.
+ */
+export function computeNetWorthSyncAfterTransactions(params: {
+  settings: Pick<
+    KasvynSettings,
+    | "netWorthItems"
+    | "assetsTotal"
+    | "liabilitiesTotal"
+    | "netWorthConfigured"
+    | "netWorthCategoryAllocations"
+  >;
+  transactions: TransactionRecord[];
+  direction: "apply" | "revert";
+  idGenerator?: () => string;
+}): NetWorthSyncPatch | null {
+  const { settings, transactions, direction } = params;
+  const makeId =
+    params.idGenerator ??
+    (() => `nw-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+
+  const eligible = transactions.filter(
+    (tx) =>
+      Array.isArray(tx.netWorthAllocations) &&
+      tx.netWorthAllocations.length > 0
+  );
+  if (eligible.length === 0) return null;
+
+  const items: NetWorthItem[] = (settings.netWorthItems ?? []).map((item) => ({
+    ...item,
+  }));
+  const allocations: NetWorthCategoryAllocation[] = (
+    settings.netWorthCategoryAllocations?.length > 0
+      ? settings.netWorthCategoryAllocations
+      : buildDefaultNetWorthCategoryAllocations()
+  ).map((a) => ({ ...a }));
+
+  let lumpAssets = settings.assetsTotal;
+  const lumpLiabilities = settings.liabilitiesTotal;
+  let configured = settings.netWorthConfigured;
+  const sign = direction === "apply" ? 1 : -1;
+
+  for (const tx of eligible) {
+    const accountName = tx.account?.trim() || "";
+    const txAmount = Number(tx.amount);
+    if (!Number.isFinite(txAmount) || txAmount <= 0) continue;
+
+    // 1. Update account balance
+    const accountDelta = (tx.type === "income" ? txAmount : -txAmount) * sign;
+
+    if (accountName) {
+      const assetIdx = items.findIndex(
+        (it) =>
+          it.type === "asset" &&
+          resolveNetWorthItemAccount(it).toLowerCase() ===
+            accountName.toLowerCase()
+      );
+      if (assetIdx >= 0) {
+        items[assetIdx].amount = Math.max(
+          0,
+          Math.round((items[assetIdx].amount + accountDelta) * 100) / 100
+        );
+        configured = true;
+      } else {
+        const liabIdx = items.findIndex(
+          (it) =>
+            it.type === "liability" &&
+            resolveNetWorthItemAccount(it).toLowerCase() ===
+              accountName.toLowerCase()
+        );
+        if (liabIdx >= 0) {
+          // Spending on a liability account increases debt; income/payment reduces it
+          items[liabIdx].amount = Math.max(
+            0,
+            Math.round((items[liabIdx].amount - accountDelta) * 100) / 100
+          );
+          configured = true;
+        } else if (accountDelta > 0) {
+          // Create a new asset bucket when positive income enters a managed account
+          items.push({
+            id: makeId(),
+            name: accountName,
+            type: "asset",
+            category: accountName,
+            account: accountName,
+            amount: Math.round(accountDelta * 100) / 100,
+            note: null,
+          });
+          configured = true;
+        } else if (items.length === 0 && configured) {
+          lumpAssets = Math.max(
+            0,
+            Math.round((lumpAssets + accountDelta) * 100) / 100
+          );
+        }
+      }
+    }
+
+    // 2. Update Net Worth category allocations (Needs / Wants / Savings / custom)
+    for (const alloc of tx.netWorthAllocations ?? []) {
+      const catName = alloc.category?.trim();
+      const allocAmt = Number(alloc.amount);
+      if (!catName || !Number.isFinite(allocAmt) || allocAmt <= 0) continue;
+
+      const catDelta = (tx.type === "income" ? allocAmt : -allocAmt) * sign;
+      const catIdx = allocations.findIndex(
+        (a) => a.category.toLowerCase() === catName.toLowerCase()
+      );
+      if (catIdx >= 0) {
+        allocations[catIdx].amount = Math.max(
+          0,
+          Math.round((allocations[catIdx].amount + catDelta) * 100) / 100
+        );
+      } else if (catDelta > 0) {
+        allocations.push({
+          id: makeId(),
+          category: catName,
+          amount: Math.round(catDelta * 100) / 100,
+        });
+      }
+    }
+  }
+
+  let assetsTotal = lumpAssets;
+  let liabilitiesTotal = lumpLiabilities;
+  if (items.length > 0) {
+    const recomputed = computeNetWorthBreakdown(items);
+    assetsTotal = recomputed.assetsTotal;
+    liabilitiesTotal = recomputed.liabilitiesTotal;
+  }
+
+  return {
+    netWorthItems: items,
+    assetsTotal,
+    liabilitiesTotal,
+    netWorthConfigured: configured,
+    netWorthCategoryAllocations: allocations,
   };
 }

@@ -127,6 +127,7 @@ export function SettingsView() {
 
   // Managed lists
   const [newCategory, setNewCategory] = useState("");
+  const [newIncomeCategory, setNewIncomeCategory] = useState("");
   const [newTag, setNewTag] = useState("");
   const [newAccount, setNewAccount] = useState("");
   const [listError, setListError] = useState<string | null>(null);
@@ -505,16 +506,18 @@ export function SettingsView() {
     if (
       settings.categories.some((c) => c.toLowerCase() === cleaned.toLowerCase())
     ) {
-      setListError(`Category "${cleaned}" already exists.`);
+      setListError(`Spending category "${cleaned}" already exists.`);
       return;
     }
     setSavingList("category");
     try {
       await updatePreferences({ categories: [...settings.categories, cleaned] });
       setNewCategory("");
-      notify("success", `Added category "${cleaned}".`);
+      notify("success", `Added spending category "${cleaned}".`);
     } catch (err) {
-      setListError(err instanceof Error ? err.message : "Failed to add category.");
+      setListError(
+        err instanceof Error ? err.message : "Failed to add spending category."
+      );
     } finally {
       setSavingList(null);
     }
@@ -523,12 +526,14 @@ export function SettingsView() {
   async function handleRemoveCategory(cat: string) {
     setListError(null);
     if (settings.categories.length <= 1) {
-      setListError("At least one category must remain available for forms.");
+      setListError(
+        "At least one spending category must remain available for forms."
+      );
       return;
     }
     if (
       !window.confirm(
-        `Remove category "${cat}" from future pickers? Existing transactions will keep their historical label.`
+        `Remove spending category "${cat}" from future pickers? Existing transactions will keep their historical label.`
       )
     ) {
       return;
@@ -538,9 +543,72 @@ export function SettingsView() {
       await updatePreferences({
         categories: settings.categories.filter((c) => c !== cat),
       });
-      notify("success", `Removed category "${cat}".`);
+      notify("success", `Removed spending category "${cat}".`);
     } catch (err) {
-      setListError(err instanceof Error ? err.message : "Failed to remove category.");
+      setListError(
+        err instanceof Error
+          ? err.message
+          : "Failed to remove spending category."
+      );
+    } finally {
+      setSavingList(null);
+    }
+  }
+
+  async function handleAddIncomeCategory(e: FormEvent) {
+    e.preventDefault();
+    setListError(null);
+    const cleaned = newIncomeCategory.trim();
+    if (!cleaned) return;
+    if (
+      settings.incomeCategories.some(
+        (c) => c.toLowerCase() === cleaned.toLowerCase()
+      )
+    ) {
+      setListError(`Income category "${cleaned}" already exists.`);
+      return;
+    }
+    setSavingList("incomeCategory");
+    try {
+      await updatePreferences({
+        incomeCategories: [...settings.incomeCategories, cleaned],
+      });
+      setNewIncomeCategory("");
+      notify("success", `Added income category "${cleaned}".`);
+    } catch (err) {
+      setListError(
+        err instanceof Error ? err.message : "Failed to add income category."
+      );
+    } finally {
+      setSavingList(null);
+    }
+  }
+
+  async function handleRemoveIncomeCategory(cat: string) {
+    setListError(null);
+    if (settings.incomeCategories.length <= 1) {
+      setListError(
+        "At least one income category must remain available for forms."
+      );
+      return;
+    }
+    if (
+      !window.confirm(
+        `Remove income category "${cat}" from future pickers? Existing transactions will keep their historical label.`
+      )
+    ) {
+      return;
+    }
+    setSavingList("incomeCategory");
+    try {
+      await updatePreferences({
+        incomeCategories: settings.incomeCategories.filter((c) => c !== cat),
+      });
+      notify("success", `Removed income category "${cat}".`);
+    } catch (err) {
+      setListError(
+        err instanceof Error ? err.message : "Failed to remove income category."
+      );
     } finally {
       setSavingList(null);
     }
@@ -1315,14 +1383,14 @@ export function SettingsView() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        {/* Categories */}
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+        {/* Spending Categories */}
         <section className="ledger-card p-5">
           <h2 className="text-base font-semibold text-[#111827]">
-            Managed categories ({settings.categories.length})
+            Spending categories ({settings.categories.length})
           </h2>
           <p className="mt-0.5 text-xs text-[#6B7280]">
-            Lookup definitions only. Removing a category keeps historical labels on past transactions.
+            Used for expense entries, budgets, and the Spending by category chart. Removing a category keeps historical labels on past transactions.
           </p>
 
           <form onSubmit={handleAddCategory} className="mt-3 flex gap-2">
@@ -1330,8 +1398,8 @@ export function SettingsView() {
               type="text"
               value={newCategory}
               onChange={(e) => setNewCategory(e.target.value)}
-              placeholder="New category name"
-              aria-label="New category name"
+              placeholder="New spending category"
+              aria-label="New spending category"
               className="ledger-input"
             />
             <button
@@ -1353,7 +1421,54 @@ export function SettingsView() {
                 <button
                   type="button"
                   onClick={() => handleRemoveCategory(cat)}
-                  aria-label={`Remove category ${cat}`}
+                  aria-label={`Remove spending category ${cat}`}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        {/* Income Categories */}
+        <section className="ledger-card p-5">
+          <h2 className="text-base font-semibold text-[#111827]">
+            Income categories ({settings.incomeCategories.length})
+          </h2>
+          <p className="mt-0.5 text-xs text-[#6B7280]">
+            Used for income entries and the Income by category chart on the Dashboard.
+          </p>
+
+          <form onSubmit={handleAddIncomeCategory} className="mt-3 flex gap-2">
+            <input
+              type="text"
+              value={newIncomeCategory}
+              onChange={(e) => setNewIncomeCategory(e.target.value)}
+              placeholder="New income category (e.g. Salary, Freelance)"
+              aria-label="New income category"
+              className="ledger-input"
+            />
+            <button
+              type="submit"
+              disabled={savingList === "incomeCategory"}
+              className="ledger-btn-secondary shrink-0 px-3"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </form>
+
+          <ul className="mt-3 max-h-64 space-y-1.5 overflow-y-auto pr-1">
+            {settings.incomeCategories.map((cat) => (
+              <li
+                key={cat}
+                className="flex items-center justify-between gap-2 rounded-[10px] border border-[#ECEEF5] px-3 py-2 text-sm"
+              >
+                <span className="truncate text-[#111827]">{cat}</span>
+                <button
+                  type="button"
+                  onClick={() => handleRemoveIncomeCategory(cat)}
+                  aria-label={`Remove income category ${cat}`}
                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
                 >
                   <Trash2 className="h-4 w-4" />

@@ -152,7 +152,12 @@ export async function POST(request: Request) {
             size: bytes.byteLength,
             bytes,
             autoExtract,
-            knownCategories: state.settings.categories,
+            knownCategories: Array.from(
+              new Set([
+                ...state.settings.categories,
+                ...state.settings.incomeCategories,
+              ])
+            ),
           });
           results.push(summary);
         } catch (fileErr) {
@@ -212,7 +217,12 @@ export async function POST(request: Request) {
             size: bytes.byteLength,
             bytes,
             autoExtract: item.autoExtract !== false,
-            knownCategories: state.settings.categories,
+            knownCategories: Array.from(
+              new Set([
+                ...state.settings.categories,
+                ...state.settings.incomeCategories,
+              ])
+            ),
           });
           results.push(summary);
         } catch (fileErr) {

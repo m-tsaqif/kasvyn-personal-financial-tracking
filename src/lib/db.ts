@@ -7,7 +7,8 @@ import {
   MAX_PROCESSED_DRIVE_IDS,
   MAX_TRANSACTIONS_RETURNED,
   STARTER_ACCOUNTS,
-  STARTER_CATEGORIES,
+  STARTER_INCOME_CATEGORIES,
+  STARTER_SPENDING_CATEGORIES,
   StorageUnavailableError,
   buildDefaultNetWorthCategoryAllocations,
   isValidCurrencyCode,
@@ -24,6 +25,7 @@ import {
   type PeriodKey,
   type RuleRecord,
   type TagRecord,
+  type TransactionNetWorthAllocation,
   type TransactionRecord,
 } from "./types";
 
@@ -72,7 +74,8 @@ export function buildEmptySettings(overrides?: {
     (process.env.APP_TIMEZONE?.trim() || "Asia/Jakarta");
 
   return {
-    categories: [...STARTER_CATEGORIES],
+    categories: [...STARTER_SPENDING_CATEGORIES],
+    incomeCategories: [...STARTER_INCOME_CATEGORIES],
     accounts: [...STARTER_ACCOUNTS],
     goals: [],
     budgets: [],
@@ -117,8 +120,10 @@ const SCHEMA_STATEMENTS = [
     receipt BOOLEAN NOT NULL DEFAULT FALSE,
     source TEXT NOT NULL,
     fingerprint TEXT NOT NULL UNIQUE,
+    net_worth_allocations JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
+  `ALTER TABLE transactions ADD COLUMN IF NOT EXISTS net_worth_allocations JSONB NOT NULL DEFAULT '[]'::jsonb`,
   `CREATE INDEX IF NOT EXISTS idx_transactions_date_created ON transactions (date DESC, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS tags (
     name TEXT PRIMARY KEY,
@@ -176,6 +181,24 @@ function getPgPool(): Pool {
   return global.__kasvynPgPool;
 }
 
+function parseStoredNetWorthAllocations(
+  raw: unknown
+): TransactionNetWorthAllocation[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TransactionNetWorthAllocation[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const cat =
+      typeof (item as TransactionNetWorthAllocation).category === "string"
+        ? (item as TransactionNetWorthAllocation).category.trim()
+        : "";
+    const amt = Number((item as TransactionNetWorthAllocation).amount);
+    if (!cat || !Number.isFinite(amt) || amt <= 0) continue;
+    out.push({ category: cat, amount: Math.round(amt * 100) / 100 });
+  }
+  return out;
+}
+
 function decodeSettingsMap(rawMap: Record<string, unknown>): KasvynSettings {
   const defaults = buildEmptySettings();
   const strArr = (val: unknown, fallback: string[]) =>
@@ -231,6 +254,7 @@ function decodeSettingsMap(rawMap: Record<string, unknown>): KasvynSettings {
 
   return {
     categories: strArr(rawMap.categories, defaults.categories),
+    incomeCategories: strArr(rawMap.incomeCategories, defaults.incomeCategories),
     accounts: strArr(rawMap.accounts, defaults.accounts),
     goals: Array.isArray(rawMap.goals) ? rawMap.goals : [],
     budgets: Array.isArray(rawMap.budgets) ? rawMap.budgets : [],
@@ -404,7 +428,7 @@ export async function getFullState(): Promise<KasvynStatePayload> {
   try {
     const [txRes, tagRes, ruleRes, settingRes, docRes] = await Promise.all([
       pool.query(
-        `SELECT id, date, merchant, category, amount, type, account, tags, receipt, source, fingerprint, created_at
+        `SELECT id, date, merchant, category, amount, type, account, tags, receipt, source, fingerprint, net_worth_allocations, created_at
          FROM transactions
          ORDER BY date DESC, created_at DESC
          LIMIT $1`,
@@ -443,6 +467,9 @@ export async function getFullState(): Promise<KasvynStatePayload> {
       receipt: Boolean(r.receipt),
       source: r.source,
       fingerprint: r.fingerprint,
+      netWorthAllocations: parseStoredNetWorthAllocations(
+        r.net_worth_allocations
+      ),
       createdAt:
         r.created_at instanceof Date
           ? r.created_at.toISOString()
@@ -598,8 +625,8 @@ export async function insertTransactionsRaw(
     for (const rec of records) {
       const res = await client.query(
         `INSERT INTO transactions
-         (id, date, merchant, category, amount, type, account, tags, receipt, source, fingerprint, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12)
+         (id, date, merchant, category, amount, type, account, tags, receipt, source, fingerprint, net_worth_allocations, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12::jsonb,$13)
          ON CONFLICT (fingerprint) DO NOTHING
          RETURNING id`,
         [
@@ -614,6 +641,7 @@ export async function insertTransactionsRaw(
           rec.receipt,
           rec.source,
           rec.fingerprint,
+          JSON.stringify(rec.netWorthAllocations ?? []),
           rec.createdAt,
         ]
       );
@@ -693,7 +721,7 @@ export async function updateTransactionById(
   try {
     await client.query("BEGIN");
     const existingRes = await client.query(
-      `SELECT id, date, merchant, category, amount, type, account, tags, receipt, source, fingerprint, created_at
+      `SELECT id, date, merchant, category, amount, type, account, tags, receipt, source, fingerprint, net_worth_allocations, created_at
        FROM transactions WHERE id = $1`,
       [id]
     );
@@ -740,6 +768,9 @@ export async function updateTransactionById(
       receipt: Boolean(row.receipt),
       source: row.source,
       fingerprint: row.fingerprint,
+      netWorthAllocations: parseStoredNetWorthAllocations(
+        row.net_worth_allocations
+      ),
       createdAt:
         row.created_at instanceof Date
           ? row.created_at.toISOString()
@@ -755,21 +786,49 @@ export async function updateTransactionById(
   }
 }
 
-export async function deleteTransactionById(id: string): Promise<boolean> {
+export async function deleteTransactionById(
+  id: string
+): Promise<TransactionRecord | null> {
   await ensureDatabaseReady();
 
   if (isLocalDevStorageEnabled()) {
     const db = readLocalDb();
-    const before = db.transactions.length;
+    const target = db.transactions.find((t) => t.id === id) ?? null;
+    if (!target) return null;
     db.transactions = db.transactions.filter((t) => t.id !== id);
-    if (db.transactions.length === before) return false;
     writeLocalDb(db);
-    return true;
+    return target;
   }
 
   const pool = getPgPool();
-  const res = await pool.query(`DELETE FROM transactions WHERE id = $1`, [id]);
-  return Boolean(res.rowCount && res.rowCount > 0);
+  const res = await pool.query(
+    `DELETE FROM transactions
+     WHERE id = $1
+     RETURNING id, date, merchant, category, amount, type, account, tags, receipt, source, fingerprint, net_worth_allocations, created_at`,
+    [id]
+  );
+  if (!res.rowCount || res.rowCount === 0) return null;
+  const r = res.rows[0];
+  return {
+    id: r.id,
+    date: r.date,
+    merchant: r.merchant,
+    category: r.category,
+    amount: Number(r.amount),
+    type: r.type,
+    account: r.account,
+    tags: Array.isArray(r.tags) ? r.tags : [],
+    receipt: Boolean(r.receipt),
+    source: r.source,
+    fingerprint: r.fingerprint,
+    netWorthAllocations: parseStoredNetWorthAllocations(
+      r.net_worth_allocations
+    ),
+    createdAt:
+      r.created_at instanceof Date
+        ? r.created_at.toISOString()
+        : String(r.created_at),
+  };
 }
 
 export async function upsertSettingsKeys(

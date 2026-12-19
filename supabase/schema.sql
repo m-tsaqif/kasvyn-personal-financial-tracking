@@ -13,8 +13,12 @@ CREATE TABLE IF NOT EXISTS transactions (
   receipt BOOLEAN NOT NULL DEFAULT FALSE,
   source TEXT NOT NULL,
   fingerprint TEXT NOT NULL UNIQUE,
+  net_worth_allocations JSONB NOT NULL DEFAULT '[]'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE transactions
+  ADD COLUMN IF NOT EXISTS net_worth_allocations JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE INDEX IF NOT EXISTS idx_transactions_date_created
   ON transactions (date DESC, created_at DESC);
