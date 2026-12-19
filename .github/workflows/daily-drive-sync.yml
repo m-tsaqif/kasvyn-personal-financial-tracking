@@ -1,0 +1,42 @@
+name: Daily Kasvyn Drive Sync (08:00 WIB)
+
+on:
+  schedule:
+    # 01:00 UTC = 08:00 WIB (Asia/Jakarta)
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+
+jobs:
+  sync-kasvyn-inbox:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check required secrets
+        id: check
+        env:
+          KASVYN_URL: ${{ secrets.KASVYN_APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$KASVYN_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            echo "Set KASVYN_APP_URL and CRON_SECRET in GitHub Repository Secrets to enable GitHub Actions sync."
+          else
+            echo "skipped=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Trigger Kasvyn Drive Sync
+        if: steps.check.outputs.skipped == 'false'
+        env:
+          KASVYN_URL: ${{ secrets.KASVYN_APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          RESPONSE=$(curl -sS -w "\n%{http_code}" \
+            -X POST "${KASVYN_URL%/}/api/drive-sync/cron" \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            -H "Content-Type: application/json")
+          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+          echo "HTTP Status: $HTTP_CODE"
+          echo "Summary: $BODY"
+          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            exit 1
+          fi

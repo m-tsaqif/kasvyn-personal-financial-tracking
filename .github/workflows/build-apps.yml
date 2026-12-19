@@ -1,0 +1,123 @@
+name: Build Kasvyn Apps (Windows .exe & Android .apk)
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: "Production Kasvyn HTTPS URL (optional; overrides KASVYN_APP_URL secret)"
+        required: false
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    name: Build Windows Desktop (.exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Desktop Electron dependencies
+        run: npm --prefix desktop install --no-audit --no-fund
+
+      - name: Resolve Kasvyn URL
+        shell: pwsh
+        env:
+          INPUT_URL: ${{ inputs.app_url }}
+          SECRET_URL: ${{ secrets.KASVYN_APP_URL }}
+        run: |
+          $url = if ($env:INPUT_URL) { $env:INPUT_URL } else { $env:SECRET_URL }
+          if (-not $url) {
+            Write-Error "Set KASVYN_APP_URL in GitHub Secrets or pass app_url input before building."
+            exit 1
+          }
+          echo "KASVYN_APP_URL=$url" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build Windows Installer & Portable (.exe)
+        run: npm run desktop:build
+
+      - name: Upload Windows (.exe) Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kasvyn-windows-exe
+          path: |
+            dist-desktop/*.exe
+          if-no-files-found: error
+
+  build-android-apk:
+    name: Build Android Mobile (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Mobile Capacitor dependencies
+        run: npm --prefix mobile install --no-audit --no-fund
+
+      - name: Resolve Kasvyn URL
+        env:
+          INPUT_URL: ${{ inputs.app_url }}
+          SECRET_URL: ${{ secrets.KASVYN_APP_URL }}
+        run: |
+          URL="${INPUT_URL:-$SECRET_URL}"
+          if [ -z "$URL" ]; then
+            echo "Set KASVYN_APP_URL in GitHub Secrets or pass app_url input before building." >&2
+            exit 1
+          fi
+          echo "KASVYN_APP_URL=$URL" >> "$GITHUB_ENV"
+
+      - name: Initialize and Sync Capacitor Android Project
+        run: npm run android:init
+
+      - name: Build Android APK (Signed Release if keystore provided, otherwise Debug APK)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          cd mobile/android
+          chmod +x gradlew
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+            ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
+              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+            cp app/build/outputs/apk/release/app-release.apk ../../Kasvyn-Android.apk
+          else
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../../Kasvyn-Android.apk
+          fi
+
+      - name: Upload Android (.apk) Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kasvyn-android-apk
+          path: Kasvyn-Android.apk
+          if-no-files-found: error

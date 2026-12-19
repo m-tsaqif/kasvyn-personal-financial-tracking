@@ -1,0 +1,35 @@
+# Dependencies
+/node_modules
+/desktop/node_modules
+/mobile/node_modules
+/.pnp
+.pnp.*
+
+# Next.js
+/.next/
+/out/
+
+# Production / Packaging outputs
+/build
+/dist-desktop
+/mobile/android
+/Kasvyn-Android.apk
+desktop/app-config.json
+
+# Local dev-only scratch data (never deployed)
+/.kasvyn-local-dev
+
+# Environment variables & secrets (NEVER commit!)
+.env
+.env*.local
+*.jks
+*.keystore
+*-service-account*.json
+
+# Debug & OS
+npm-debug.log*
+yarn-debug.log*
+.DS_Store
+Thumbs.db
+*.tsbuildinfo
+next-env.d.ts

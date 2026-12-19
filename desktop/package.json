@@ -1,0 +1,16 @@
+{
+  "name": "kasvyn-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Windows Desktop (.exe) wrapper for Kasvyn Personal Financial Dashboard",
+  "main": "main.cjs",
+  "scripts": {
+    "dev": "electron .",
+    "build": "electron-builder --win --config electron-builder.yml"
+  },
+  "devDependencies": {
+    "electron": "^35.2.2",
+    "electron-builder": "^26.0.12"
+  }
+}

@@ -1,0 +1,27 @@
+appId: app.kasvyn.desktop
+productName: Kasvyn
+directories:
+  output: ../dist-desktop
+files:
+  - main.cjs
+  - preload.cjs
+  - offline.html
+  - app-config.json
+  - assets/**/*
+win:
+  icon: assets/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  artifactName: Kasvyn-Setup-${version}.exe
+portable:
+  artifactName: Kasvyn-Portable-${version}.exe

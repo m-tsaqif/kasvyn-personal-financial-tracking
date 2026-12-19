@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <title>Kasvyn — Offline</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #f6f7fb;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #111827;
+        padding: 24px;
+      }
+      .card {
+        max-width: 380px;
+        width: 100%;
+        background: #ffffff;
+        border: 1px solid #e6e8f0;
+        border-radius: 16px;
+        padding: 28px 22px;
+        text-align: center;
+        box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+      }
+      .badge {
+        width: 56px;
+        height: 56px;
+        border-radius: 14px;
+        background: #6558d3;
+        color: #ffffff;
+        font-size: 26px;
+        font-weight: 800;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin-bottom: 16px;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0 0 8px;
+      }
+      p {
+        font-size: 14px;
+        line-height: 1.55;
+        color: #4b5563;
+        margin: 0 0 20px;
+      }
+      button {
+        min-height: 46px;
+        width: 100%;
+        border-radius: 12px;
+        border: none;
+        background: #6558d3;
+        color: #ffffff;
+        font-size: 15px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="badge">K</div>
+      <h1>Connection required</h1>
+      <p>
+        Kasvyn connects directly to your private cloud database so all your devices stay in sync. Reconnect to the internet and tap Retry.
+      </p>
+      <button type="button" onclick="window.location.reload()">Retry</button>
+    </div>
+  </body>
+</html>

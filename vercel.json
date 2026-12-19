@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [
+    {
+      "path": "/api/drive-sync/cron",
+      "schedule": "0 1 * * *"
+    }
+  ],
+  "functions": {
+    "src/app/api/drive-sync/**/*.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/documents/**/*.ts": {
+      "maxDuration": 60
+    }
+  }
+}
