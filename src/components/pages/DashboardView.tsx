@@ -3,10 +3,12 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  Bar,
-  BarChart,
+  Area,
   CartesianGrid,
   Cell,
+  ComposedChart,
+  Customized,
+  Line,
   Pie,
   PieChart,
   ReferenceLine,
@@ -34,7 +36,7 @@ import {
 import { useKasvyn } from "../KasvynProvider";
 import { PeriodSelector } from "../PeriodSelector";
 import {
-  computeCashFlowWaterfall,
+  computeCashFlowTimeline,
   computeIncomeByCategory,
   computeNetWorthBreakdown,
   computeNetWorthCategoryAllocationBreakdown,
@@ -43,7 +45,8 @@ import {
   filterTransactionsByPeriod,
   formatCurrency,
   formatDisplayDate,
-  type CashFlowWaterfallStep,
+  type CashFlowTimelineMode,
+  type CashFlowTimelinePoint,
 } from "@/lib/format";
 import { PERIOD_LABELS } from "@/lib/types";
 
@@ -94,14 +97,113 @@ const LIABILITY_DONUT_COLORS = [
   "#9A3412",
 ];
 
+interface TradingLineLayerProps {
+  formattedGraphicalItems?: Array<{
+    props?: {
+      dataKey?: unknown;
+      points?: Array<{
+        x?: number;
+        y?: number;
+        payload?: CashFlowTimelinePoint;
+      }>;
+    };
+  }>;
+}
+
+function TradingLineLayer({ formattedGraphicalItems }: TradingLineLayerProps) {
+  if (!Array.isArray(formattedGraphicalItems)) return null;
+  const lineItem = formattedGraphicalItems.find(
+    (entry) =>
+      entry?.props?.dataKey === "cumulative" &&
+      Array.isArray(entry.props.points) &&
+      entry.props.points.length > 0
+  );
+  const pts = lineItem?.props?.points;
+  if (!pts || pts.length < 2) return null;
+
+  const showDots = pts.length <= 32;
+
+  return (
+    <g className="kasvyn-trading-line-layer">
+      {pts.slice(1).map((curr, idx) => {
+        const prev = pts[idx];
+        if (
+          typeof prev?.x !== "number" ||
+          typeof prev?.y !== "number" ||
+          typeof curr?.x !== "number" ||
+          typeof curr?.y !== "number" ||
+          Number.isNaN(prev.x) ||
+          Number.isNaN(prev.y) ||
+          Number.isNaN(curr.x) ||
+          Number.isNaN(curr.y)
+        ) {
+          return null;
+        }
+        const prevVal = prev.payload?.cumulative ?? 0;
+        const currVal = curr.payload?.cumulative ?? 0;
+        const isUp = currVal >= prevVal;
+        return (
+          <line
+            key={`seg-${curr.payload?.id ?? idx}`}
+            x1={prev.x}
+            y1={prev.y}
+            x2={curr.x}
+            y2={curr.y}
+            stroke={isUp ? "#16A34A" : "#DC2626"}
+            strokeWidth={2.75}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        );
+      })}
+      {showDots &&
+        pts.map((pt, idx) => {
+          if (
+            typeof pt?.x !== "number" ||
+            typeof pt?.y !== "number" ||
+            Number.isNaN(pt.x) ||
+            Number.isNaN(pt.y)
+          ) {
+            return null;
+          }
+          const payload = pt.payload;
+          if (payload?.isBaseline) {
+            return (
+              <circle
+                key="dot-baseline"
+                cx={pt.x}
+                cy={pt.y}
+                r={3.5}
+                fill="#94A3B8"
+                stroke="#FFFFFF"
+                strokeWidth={1.5}
+              />
+            );
+          }
+          const color = payload?.direction === "down" ? "#DC2626" : "#16A34A";
+          return (
+            <circle
+              key={`dot-${payload?.id ?? idx}`}
+              cx={pt.x}
+              cy={pt.y}
+              r={4}
+              fill={color}
+              stroke="#FFFFFF"
+              strokeWidth={1.75}
+            />
+          );
+        })}
+    </g>
+  );
+}
+
 export function DashboardView() {
   const { state, detected, openAddEntry, openImport } = useKasvyn();
   const [nwAccountTab, setNwAccountTab] = useState<"asset" | "liability">(
     "asset"
   );
-  const [cashFlowMode, setCashFlowMode] = useState<"category" | "month">(
-    "category"
-  );
+  const [cashFlowMode, setCashFlowMode] =
+    useState<CashFlowTimelineMode>("daily");
 
   const settings = state!.settings;
   const transactions = state!.transactions;
@@ -120,10 +222,25 @@ export function DashboardView() {
     [transactions, period, timezone]
   );
 
-  const cashFlowWaterfall = useMemo(
-    () => computeCashFlowWaterfall(periodTransactions, cashFlowMode),
+  const cashFlowTimeline = useMemo(
+    () => computeCashFlowTimeline(periodTransactions, cashFlowMode),
     [periodTransactions, cashFlowMode]
   );
+
+  const tradingAreaZeroOffset = useMemo(() => {
+    if (cashFlowTimeline.length === 0) return 1;
+    const values = cashFlowTimeline.map((p) => p.cumulative);
+    const maxVal = Math.max(...values, 0);
+    const minVal = Math.min(...values, 0);
+    if (maxVal <= 0) return 0;
+    if (minVal >= 0) return 1;
+    return maxVal / (maxVal - minVal);
+  }, [cashFlowTimeline]);
+
+  const latestCashFlowNet =
+    cashFlowTimeline.length > 0
+      ? cashFlowTimeline[cashFlowTimeline.length - 1].cumulative
+      : 0;
 
   const incomeCategorySlices = useMemo(
     () => computeIncomeByCategory(periodTransactions),
@@ -399,73 +516,90 @@ export function DashboardView() {
         </div>
       </section>
 
-      {/* Cash Flow Waterfall Row */}
+      {/* Trading-Style Cash Flow Timeline Row */}
       <section aria-label="Cash flow">
         <div className="ledger-card p-5">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-[#111827]">
-                Cash flow
-              </h2>
-              <p className="text-xs text-[#6B7280]">
-                Waterfall bridge — income rises in green, spending drops in red
-                ({PERIOD_LABELS[period].toLowerCase()})
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="text-base font-semibold text-[#111827]">
+                  Cash flow
+                </h2>
+                {cashFlowTimeline.length > 0 && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
+                      latestCashFlowNet >= 0
+                        ? "bg-[#DCFCE7] text-[#15803D]"
+                        : "bg-[#FEE2E2] text-[#DC2626]"
+                    }`}
+                  >
+                    {latestCashFlowNet >= 0 ? (
+                      <ArrowUpRight className="h-3.5 w-3.5" />
+                    ) : (
+                      <ArrowDownRight className="h-3.5 w-3.5" />
+                    )}
+                    {formatCurrency(latestCashFlowNet, currency, {
+                      signed: "auto",
+                    })}
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-[#6B7280]">
+                Cumulative cash flow timeline by date — green rising on inflows,
+                red falling on outflows ({PERIOD_LABELS[period].toLowerCase()})
               </p>
             </div>
-            {cashFlowWaterfall.length > 0 && (
+
+            {cashFlowTimeline.length > 0 && (
               <div className="flex flex-wrap items-center gap-3">
                 <div className="flex items-center gap-3.5 text-xs font-medium text-[#4B5563]">
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-full bg-[#16A34A]" />
-                    Income (+)
+                    <span className="h-0.5 w-3.5 rounded-full bg-[#16A34A]" />
+                    Income (up)
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-full bg-[#DC2626]" />
-                    Spending (−)
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-full bg-[#6558D3]" />
-                    Net
+                    <span className="h-0.5 w-3.5 rounded-full bg-[#DC2626]" />
+                    Spending (down)
                   </span>
                 </div>
 
                 <div
                   role="tablist"
-                  aria-label="Cash flow waterfall grouping"
+                  aria-label="Cash flow timeline granularity"
                   className="inline-flex rounded-[10px] bg-[#F3F4F8] p-1 text-xs font-semibold"
                 >
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={cashFlowMode === "category"}
-                    onClick={() => setCashFlowMode("category")}
+                    aria-selected={cashFlowMode === "daily"}
+                    onClick={() => setCashFlowMode("daily")}
                     className={`min-h-[30px] rounded-[8px] px-2.5 transition ${
-                      cashFlowMode === "category"
+                      cashFlowMode === "daily"
                         ? "bg-white text-[#111827] shadow-sm"
                         : "text-[#4B5563] hover:text-[#111827]"
                     }`}
                   >
-                    By category
+                    Daily
                   </button>
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={cashFlowMode === "month"}
-                    onClick={() => setCashFlowMode("month")}
+                    aria-selected={cashFlowMode === "entry"}
+                    onClick={() => setCashFlowMode("entry")}
                     className={`min-h-[30px] rounded-[8px] px-2.5 transition ${
-                      cashFlowMode === "month"
+                      cashFlowMode === "entry"
                         ? "bg-white text-[#111827] shadow-sm"
                         : "text-[#4B5563] hover:text-[#111827]"
                     }`}
                   >
-                    By month
+                    Per entry
                   </button>
                 </div>
               </div>
             )}
           </div>
 
-          {cashFlowWaterfall.length === 0 ? (
+          {cashFlowTimeline.length === 0 ? (
             <div className="flex min-h-[250px] flex-col items-center justify-center rounded-[12px] border border-dashed border-[#D8DCE8] bg-[#F9FAFD] p-6 text-center">
               <p className="text-sm font-medium text-[#4B5563]">
                 Import or add transactions to see cash flow.
@@ -490,12 +624,42 @@ export function DashboardView() {
               </div>
             </div>
           ) : (
-            <div className="h-[280px] w-full">
+            <div className="h-[290px] w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={cashFlowWaterfall}
-                  margin={{ top: 12, right: 16, left: 6, bottom: 8 }}
+                <ComposedChart
+                  data={cashFlowTimeline}
+                  margin={{ top: 14, right: 8, left: 8, bottom: 6 }}
                 >
+                  <defs>
+                    <linearGradient
+                      id="tradingAreaGrad"
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="1"
+                    >
+                      <stop
+                        offset="0%"
+                        stopColor="#16A34A"
+                        stopOpacity={0.22}
+                      />
+                      <stop
+                        offset={`${(tradingAreaZeroOffset * 100).toFixed(2)}%`}
+                        stopColor="#16A34A"
+                        stopOpacity={0.03}
+                      />
+                      <stop
+                        offset={`${(tradingAreaZeroOffset * 100).toFixed(2)}%`}
+                        stopColor="#DC2626"
+                        stopOpacity={0.03}
+                      />
+                      <stop
+                        offset="100%"
+                        stopColor="#DC2626"
+                        stopOpacity={0.22}
+                      />
+                    </linearGradient>
+                  </defs>
                   <CartesianGrid
                     strokeDasharray="3 3"
                     stroke="#ECEEF5"
@@ -506,84 +670,171 @@ export function DashboardView() {
                     tick={{ fontSize: 12, fill: "#4B5563" }}
                     axisLine={false}
                     tickLine={false}
-                    interval={0}
+                    minTickGap={24}
                   />
                   <YAxis
+                    orientation="right"
                     tick={{ fontSize: 12, fill: "#4B5563" }}
                     axisLine={false}
                     tickLine={false}
-                    width={76}
+                    width={78}
                     tickFormatter={(v) =>
                       formatCurrency(Number(v), currency, { compact: true })
                     }
                   />
-                  <ReferenceLine y={0} stroke="#CBD5E1" strokeWidth={1.5} />
+                  <ReferenceLine
+                    y={0}
+                    stroke="#94A3B8"
+                    strokeDasharray="4 4"
+                    strokeWidth={1.25}
+                  />
                   <Tooltip
-                    cursor={{ fill: "#F3F4F8", opacity: 0.6 }}
+                    cursor={{
+                      stroke: "#94A3B8",
+                      strokeWidth: 1,
+                      strokeDasharray: "4 4",
+                    }}
                     content={({ active, payload }) => {
                       if (!active || !payload || payload.length === 0) {
                         return null;
                       }
-                      const step = payload[0]
-                        ?.payload as CashFlowWaterfallStep | undefined;
-                      if (!step) return null;
-                      const isPos = step.delta >= 0;
+                      const pt = payload[0]
+                        ?.payload as CashFlowTimelinePoint | undefined;
+                      if (!pt) return null;
+                      if (pt.isBaseline) {
+                        return (
+                          <div className="rounded-[12px] border border-[#E6E8F0] bg-white px-3.5 py-2.5 text-xs shadow-md">
+                            <p className="font-semibold text-[#111827]">
+                              Starting baseline
+                            </p>
+                            <p className="mt-1 text-sm font-bold text-[#4B5563] tabular-nums">
+                              {formatCurrency(0, currency)}
+                            </p>
+                          </div>
+                        );
+                      }
                       return (
-                        <div className="rounded-[12px] border border-[#E6E8F0] bg-white px-3.5 py-2.5 text-xs shadow-md">
-                          <p className="font-semibold text-[#111827]">
-                            {step.fullLabel}
-                          </p>
-                          <p
-                            className={`mt-1 text-sm font-bold tabular-nums ${
-                              step.kind === "income"
-                                ? "text-[#15803D]"
-                                : step.kind === "expense"
-                                  ? "text-[#DC2626]"
-                                  : isPos
-                                    ? "text-[#6558D3]"
+                        <div className="min-w-[190px] rounded-[12px] border border-[#E6E8F0] bg-white px-3.5 py-2.5 text-xs shadow-md">
+                          <div className="flex items-center justify-between gap-3">
+                            <p className="font-semibold text-[#111827]">
+                              {pt.fullDate}
+                            </p>
+                            <span className="text-[11px] text-[#6B7280]">
+                              {pt.txCount}{" "}
+                              {pt.txCount === 1 ? "entry" : "entries"}
+                            </span>
+                          </div>
+                          {pt.entryLabel && (
+                            <p className="mt-0.5 truncate text-[11px] text-[#4B5563]">
+                              {pt.entryLabel}
+                            </p>
+                          )}
+                          <div className="mt-2 border-t border-[#F0F1F6] pt-2">
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-[#6B7280]">
+                                Cumulative
+                              </span>
+                              <strong
+                                className={`text-sm font-bold tabular-nums ${
+                                  pt.cumulative >= 0
+                                    ? "text-[#15803D]"
                                     : "text-[#DC2626]"
-                            }`}
-                          >
-                            {step.kind === "income"
-                              ? `+${formatCurrency(step.delta, currency)}`
-                              : step.kind === "expense"
-                                ? `-${formatCurrency(Math.abs(step.delta), currency)}`
-                                : formatCurrency(step.delta, currency, {
-                                    signed: "auto",
-                                  })}
-                          </p>
-                          {step.kind !== "total" && (
-                            <p className="mt-0.5 text-[#6B7280] tabular-nums">
-                              Running net:{" "}
-                              <strong className="text-[#111827]">
-                                {formatCurrency(step.end, currency, {
+                                }`}
+                              >
+                                {formatCurrency(pt.cumulative, currency, {
                                   signed: "auto",
                                 })}
                               </strong>
-                            </p>
-                          )}
+                            </div>
+                            <div className="mt-1 flex items-center justify-between gap-3">
+                              <span className="text-[#6B7280]">Change</span>
+                              <span
+                                className={`font-semibold tabular-nums ${
+                                  pt.dailyNet >= 0
+                                    ? "text-[#15803D]"
+                                    : "text-[#DC2626]"
+                                }`}
+                              >
+                                {pt.dailyNet >= 0
+                                  ? `+${formatCurrency(pt.dailyNet, currency)}`
+                                  : `-${formatCurrency(Math.abs(pt.dailyNet), currency)}`}
+                              </span>
+                            </div>
+                            {pt.income > 0 && pt.spending > 0 && (
+                              <div className="mt-1.5 space-y-0.5 border-t border-[#F0F1F6] pt-1.5 text-[11px]">
+                                <div className="flex items-center justify-between text-[#15803D]">
+                                  <span>Income</span>
+                                  <span className="font-semibold tabular-nums">
+                                    +{formatCurrency(pt.income, currency)}
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between text-[#DC2626]">
+                                  <span>Spending</span>
+                                  <span className="font-semibold tabular-nums">
+                                    -{formatCurrency(pt.spending, currency)}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       );
                     }}
                   />
-                  <Bar
-                    dataKey="range"
-                    radius={[6, 6, 6, 6]}
-                    maxBarSize={54}
-                  >
-                    {cashFlowWaterfall.map((step) => {
-                      const fill =
-                        step.kind === "income"
-                          ? "#16A34A"
-                          : step.kind === "expense"
-                            ? "#DC2626"
-                            : step.delta >= 0
-                              ? "#6558D3"
-                              : "#B91C1C";
-                      return <Cell key={step.id} fill={fill} />;
-                    })}
-                  </Bar>
-                </BarChart>
+                  <Area
+                    type="linear"
+                    dataKey="cumulative"
+                    baseValue={0}
+                    stroke="none"
+                    fill="url(#tradingAreaGrad)"
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    type="linear"
+                    dataKey="cumulative"
+                    stroke="transparent"
+                    strokeWidth={2.75}
+                    dot={false}
+                    isAnimationActive={false}
+                    activeDot={(dotProps: {
+                      cx?: number;
+                      cy?: number;
+                      payload?: CashFlowTimelinePoint;
+                    }) => {
+                      const cx = Number(dotProps.cx);
+                      const cy = Number(dotProps.cy);
+                      if (!Number.isFinite(cx) || !Number.isFinite(cy)) {
+                        return <g key="empty-active-dot" />;
+                      }
+                      const pt = dotProps.payload;
+                      const dotColor = pt?.isBaseline
+                        ? "#64748B"
+                        : pt?.direction === "down"
+                          ? "#DC2626"
+                          : "#16A34A";
+                      return (
+                        <g key={`active-${pt?.id ?? "pt"}`}>
+                          <circle
+                            cx={cx}
+                            cy={cy}
+                            r={9}
+                            fill={dotColor}
+                            fillOpacity={0.18}
+                          />
+                          <circle
+                            cx={cx}
+                            cy={cy}
+                            r={5}
+                            fill={dotColor}
+                            stroke="#FFFFFF"
+                            strokeWidth={2}
+                          />
+                        </g>
+                      );
+                    }}
+                  />
+                  <Customized component={TradingLineLayer} />
+                </ComposedChart>
               </ResponsiveContainer>
             </div>
           )}

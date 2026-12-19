@@ -6,6 +6,7 @@ import {
   parseLocalizedAmount,
 } from "../src/lib/csv-parser";
 import {
+  computeCashFlowTimeline,
   computeCashFlowWaterfall,
   computeIncomeByCategory,
   computeNetWorthBreakdown,
@@ -446,6 +447,43 @@ describe("format & period math", () => {
     expect(byMonth[0]).toMatchObject({ kind: "income", range: [0, 6000000] });
     expect(byMonth[1]).toMatchObject({ kind: "expense", range: [2500000, 6000000] });
     expect(byMonth[2]).toMatchObject({ kind: "total", range: [0, 2500000] });
+
+    // Chronological trading-style timeline (Daily & Per entry)
+    const dailyTimeline = computeCashFlowTimeline(
+      [txs[3], txs[0], txs[2], txs[1]], // deliberately unsorted input
+      "daily"
+    );
+    expect(
+      dailyTimeline.map((p) => ({
+        label: p.label,
+        cumulative: p.cumulative,
+        direction: p.direction,
+      }))
+    ).toEqual([
+      { label: "Start", cumulative: 0, direction: "flat" },
+      { label: "Jun 1", cumulative: 5000000, direction: "up" },
+      { label: "Jun 5", cumulative: 6000000, direction: "up" },
+      { label: "Jun 10", cumulative: 4000000, direction: "down" },
+      { label: "Jun 12", cumulative: 2500000, direction: "down" },
+    ]);
+
+    const entryTimeline = computeCashFlowTimeline(
+      [
+        { ...txs[0], date: "2026-06-20", createdAt: "2026-06-20T08:00:00Z" },
+        { ...txs[2], date: "2026-06-20", createdAt: "2026-06-20T09:00:00Z" },
+      ],
+      "entry"
+    );
+    expect(
+      entryTimeline.map((p) => ({
+        cumulative: p.cumulative,
+        direction: p.direction,
+      }))
+    ).toEqual([
+      { cumulative: 0, direction: "flat" },
+      { cumulative: 5000000, direction: "up" },
+      { cumulative: 3000000, direction: "down" },
+    ]);
   });
 });
 
