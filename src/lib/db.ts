@@ -80,6 +80,7 @@ export function buildEmptySettings(overrides?: {
     assetsTotal: 0,
     liabilitiesTotal: 0,
     netWorthConfigured: false,
+    netWorthItems: [],
     selectedPeriod: "all-time",
     currency: defaultCurrency,
     timezone: defaultTimezone,
@@ -245,6 +246,9 @@ function decodeSettingsMap(rawMap: Record<string, unknown>): KasvynSettings {
         ? rawMap.liabilitiesTotal
         : 0,
     netWorthConfigured: Boolean(rawMap.netWorthConfigured),
+    netWorthItems: Array.isArray(rawMap.netWorthItems)
+      ? rawMap.netWorthItems
+      : [],
     selectedPeriod,
     currency,
     timezone,

@@ -27,6 +27,31 @@ export const STARTER_ACCOUNTS: string[] = [
   "Cash",
 ];
 
+export const ASSET_CATEGORIES: string[] = [
+  "Cash",
+  "Bank & Savings",
+  "Investments",
+  "Property & Vehicles",
+  "Other Assets",
+];
+
+export const LIABILITY_CATEGORIES: string[] = [
+  "Credit Card",
+  "Loans & Installments",
+  "Other Liabilities",
+];
+
+export type NetWorthItemType = "asset" | "liability";
+
+export interface NetWorthItem {
+  id: string;
+  name: string;
+  type: NetWorthItemType;
+  category: string;
+  amount: number;
+  note?: string | null;
+}
+
 export const PERIOD_KEYS = [
   "all-time",
   "this-month",
@@ -207,6 +232,7 @@ export interface KasvynSettings {
   assetsTotal: number;
   liabilitiesTotal: number;
   netWorthConfigured: boolean;
+  netWorthItems: NetWorthItem[];
   selectedPeriod: PeriodKey;
   currency: CurrencyCode;
   timezone: string;
@@ -240,6 +266,7 @@ export interface PreferencesUpdatePayload {
   assetsTotal?: number;
   liabilitiesTotal?: number;
   netWorthConfigured?: boolean;
+  netWorthItems?: NetWorthItem[];
   selectedPeriod?: PeriodKey;
   currency?: CurrencyCode;
   timezone?: string;

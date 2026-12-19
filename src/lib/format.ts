@@ -1,6 +1,7 @@
 import {
   CURRENCY_OPTIONS,
   type CurrencyCode,
+  type NetWorthItem,
   type PeriodKey,
   type TransactionRecord,
 } from "./types";
@@ -401,4 +402,73 @@ export function getMonthKeyForBudget(
     return `${prev.year}-${pad2(prev.month)}`;
   }
   return `${y}-${pad2(m)}`;
+}
+
+export interface NetWorthCategorySlice {
+  category: string;
+  amount: number;
+  percentage: number;
+  count: number;
+}
+
+export interface NetWorthBreakdown {
+  assetsTotal: number;
+  liabilitiesTotal: number;
+  netWorth: number;
+  assetsByCategory: NetWorthCategorySlice[];
+  liabilitiesByCategory: NetWorthCategorySlice[];
+}
+
+export function computeNetWorthBreakdown(
+  items: NetWorthItem[]
+): NetWorthBreakdown {
+  const assetGroups = new Map<string, { amount: number; count: number }>();
+  const liabilityGroups = new Map<string, { amount: number; count: number }>();
+  let assetsTotal = 0;
+  let liabilitiesTotal = 0;
+
+  for (const item of items) {
+    const amt = Number(item.amount);
+    if (!Number.isFinite(amt) || amt < 0) continue;
+    const cat = item.category?.trim() || (item.type === "liability" ? "Other Liabilities" : "Other Assets");
+    if (item.type === "liability") {
+      liabilitiesTotal += amt;
+      const cur = liabilityGroups.get(cat) ?? { amount: 0, count: 0 };
+      cur.amount += amt;
+      cur.count += 1;
+      liabilityGroups.set(cat, cur);
+    } else {
+      assetsTotal += amt;
+      const cur = assetGroups.get(cat) ?? { amount: 0, count: 0 };
+      cur.amount += amt;
+      cur.count += 1;
+      assetGroups.set(cat, cur);
+    }
+  }
+
+  const toSlices = (
+    map: Map<string, { amount: number; count: number }>,
+    total: number
+  ): NetWorthCategorySlice[] =>
+    Array.from(map.entries())
+      .filter(([, val]) => val.amount > 0)
+      .map(([category, val]) => ({
+        category,
+        amount: Math.round(val.amount * 100) / 100,
+        percentage:
+          total > 0 ? Math.round((val.amount / total) * 1000) / 10 : 0,
+        count: val.count,
+      }))
+      .sort((a, b) => b.amount - a.amount);
+
+  const roundedAssets = Math.round(assetsTotal * 100) / 100;
+  const roundedLiabilities = Math.round(liabilitiesTotal * 100) / 100;
+
+  return {
+    assetsTotal: roundedAssets,
+    liabilitiesTotal: roundedLiabilities,
+    netWorth: Math.round((roundedAssets - roundedLiabilities) * 100) / 100,
+    assetsByCategory: toSlices(assetGroups, roundedAssets),
+    liabilitiesByCategory: toSlices(liabilityGroups, roundedLiabilities),
+  };
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Area,
@@ -34,6 +34,7 @@ import { useKasvyn } from "../KasvynProvider";
 import { PeriodSelector } from "../PeriodSelector";
 import {
   computeCashFlowSeries,
+  computeNetWorthBreakdown,
   computePeriodMetrics,
   computeSpendingByCategory,
   filterTransactionsByPeriod,
@@ -53,8 +54,25 @@ const DONUT_COLORS = [
   "#64748B",
 ];
 
+const ASSET_DONUT_COLORS = [
+  "#6558D3",
+  "#15803D",
+  "#2563EB",
+  "#0891B2",
+  "#D97706",
+  "#7C3AED",
+];
+
+const LIABILITY_DONUT_COLORS = [
+  "#EA580C",
+  "#DC2626",
+  "#D97706",
+  "#9A3412",
+];
+
 export function DashboardView() {
   const { state, detected, openAddEntry, openImport } = useKasvyn();
+  const [nwChartTab, setNwChartTab] = useState<"asset" | "liability">("asset");
 
   const settings = state!.settings;
   const transactions = state!.transactions;
@@ -135,6 +153,28 @@ export function DashboardView() {
     }
     return items.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 5);
   }, [settings.recurring, settings.subscriptions]);
+
+  const netWorthBreakdown = useMemo(
+    () => computeNetWorthBreakdown(settings.netWorthItems ?? []),
+    [settings.netWorthItems]
+  );
+
+  const hasAssetSlices = netWorthBreakdown.assetsByCategory.length > 0;
+  const hasLiabilitySlices = netWorthBreakdown.liabilitiesByCategory.length > 0;
+  const effectiveNwTab: "asset" | "liability" =
+    nwChartTab === "liability" && hasLiabilitySlices
+      ? "liability"
+      : hasAssetSlices
+        ? "asset"
+        : hasLiabilitySlices
+          ? "liability"
+          : "asset";
+  const activeNwSlices =
+    effectiveNwTab === "liability"
+      ? netWorthBreakdown.liabilitiesByCategory
+      : netWorthBreakdown.assetsByCategory;
+  const activeNwColors =
+    effectiveNwTab === "liability" ? LIABILITY_DONUT_COLORS : ASSET_DONUT_COLORS;
 
   const netWorth = settings.assetsTotal - settings.liabilitiesTotal;
 
@@ -513,6 +553,180 @@ export function DashboardView() {
             </div>
           )}
         </div>
+      </section>
+
+      {/* Net Worth by Category Donut Chart Section */}
+      <section aria-label="Net worth by category" className="ledger-card p-5">
+        <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="text-base font-semibold text-[#111827]">
+              Net worth by category
+            </h2>
+            <p className="text-xs text-[#6B7280]">
+              Allocation of your saved assets and liabilities across categories
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {hasAssetSlices && hasLiabilitySlices && (
+              <div
+                role="tablist"
+                aria-label="Net worth breakdown view"
+                className="inline-flex rounded-[10px] bg-[#F3F4F8] p-1 text-xs font-semibold"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveNwTab === "asset"}
+                  onClick={() => setNwChartTab("asset")}
+                  className={`min-h-[34px] rounded-[8px] px-3 transition ${
+                    effectiveNwTab === "asset"
+                      ? "bg-white text-[#15803D] shadow-sm"
+                      : "text-[#4B5563] hover:text-[#111827]"
+                  }`}
+                >
+                  Assets
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveNwTab === "liability"}
+                  onClick={() => setNwChartTab("liability")}
+                  className={`min-h-[34px] rounded-[8px] px-3 transition ${
+                    effectiveNwTab === "liability"
+                      ? "bg-white text-[#C2410C] shadow-sm"
+                      : "text-[#4B5563] hover:text-[#111827]"
+                  }`}
+                >
+                  Liabilities
+                </button>
+              </div>
+            )}
+
+            <Link
+              href="/settings#net-worth"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[10px] border border-[#E6E8F0] bg-white px-3 text-xs font-semibold text-[#6558D3] transition hover:bg-[#F6F7FB]"
+            >
+              <Settings className="h-3.5 w-3.5" />
+              Manage balances
+            </Link>
+          </div>
+        </div>
+
+        {activeNwSlices.length === 0 ? (
+          <div className="flex flex-col items-center justify-center rounded-[12px] border border-dashed border-[#D8DCE8] bg-[#F9FAFD] p-6 text-center">
+            <p className="text-sm font-medium text-[#4B5563]">
+              {settings.netWorthConfigured
+                ? "Your net worth is currently stored as a single total without category breakdown."
+                : "Add your cash, bank, investment, or debt balances to see your net worth by category."}
+            </p>
+            <Link
+              href="/settings#net-worth"
+              className="ledger-btn-primary mt-4 text-xs"
+            >
+              <Settings className="h-4 w-4" />
+              {settings.netWorthConfigured
+                ? "Add category breakdown in Settings"
+                : "Set up Net Worth in Settings"}
+            </Link>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 items-center gap-6 md:grid-cols-12">
+            {/* Donut Chart */}
+            <div className="h-[220px] w-full md:col-span-5">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={activeNwSlices}
+                    dataKey="amount"
+                    nameKey="category"
+                    innerRadius={58}
+                    outerRadius={88}
+                    paddingAngle={2}
+                  >
+                    {activeNwSlices.map((slice, idx) => (
+                      <Cell
+                        key={slice.category}
+                        fill={activeNwColors[idx % activeNwColors.length]}
+                      />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    formatter={(val) => formatCurrency(Number(val), currency)}
+                    contentStyle={{
+                      borderRadius: "12px",
+                      border: "1px solid #E6E8F0",
+                      fontSize: "13px",
+                    }}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+
+            {/* Category Breakdown Legend + Totals */}
+            <div className="space-y-4 md:col-span-7">
+              <div className="grid grid-cols-3 gap-2.5 rounded-[12px] bg-[#F9FAFD] p-3 text-xs">
+                <div>
+                  <span className="text-[#6B7280]">Assets</span>
+                  <p className="mt-0.5 font-bold text-[#15803D] tabular-nums">
+                    {formatCurrency(netWorthBreakdown.assetsTotal, currency)}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-[#6B7280]">Liabilities</span>
+                  <p className="mt-0.5 font-bold text-[#C2410C] tabular-nums">
+                    {formatCurrency(
+                      netWorthBreakdown.liabilitiesTotal,
+                      currency
+                    )}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-[#6B7280]">Net worth</span>
+                  <p className="mt-0.5 font-bold text-[#111827] tabular-nums">
+                    {formatCurrency(netWorthBreakdown.netWorth, currency)}
+                  </p>
+                </div>
+              </div>
+
+              <ul
+                aria-label="Net worth category breakdown"
+                className="space-y-2.5 text-sm"
+              >
+                {activeNwSlices.map((slice, idx) => (
+                  <li
+                    key={slice.category}
+                    className="flex items-center justify-between gap-3"
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        className="h-3 w-3 shrink-0 rounded-full"
+                        style={{
+                          backgroundColor:
+                            activeNwColors[idx % activeNwColors.length],
+                        }}
+                      />
+                      <span className="truncate font-medium text-[#111827]">
+                        {slice.category}
+                      </span>
+                      <span className="shrink-0 text-xs text-[#6B7280]">
+                        ({slice.count} {slice.count === 1 ? "item" : "items"})
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right tabular-nums">
+                      <strong className="text-[#111827]">
+                        {formatCurrency(slice.amount, currency)}
+                      </strong>{" "}
+                      <span className="text-xs text-[#6B7280]">
+                        ({slice.percentage.toFixed(1)}%)
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Bottom Row: Recent Activity + Insight + Coming Up */}

@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   AlertTriangle,
+  Edit2,
   ExternalLink,
   FolderOpen,
   Globe,
@@ -18,8 +19,19 @@ import {
 } from "lucide-react";
 import { useKasvyn } from "../KasvynProvider";
 import { Modal } from "../modals/Modal";
-import { formatCurrency, formatDateTimeInTimezone } from "@/lib/format";
-import { CURRENCY_OPTIONS, type CurrencyCode } from "@/lib/types";
+import {
+  computeNetWorthBreakdown,
+  formatCurrency,
+  formatDateTimeInTimezone,
+} from "@/lib/format";
+import {
+  ASSET_CATEGORIES,
+  CURRENCY_OPTIONS,
+  LIABILITY_CATEGORIES,
+  type CurrencyCode,
+  type NetWorthItem,
+  type NetWorthItemType,
+} from "@/lib/types";
 
 const COMMON_TIMEZONES = [
   "Asia/Jakarta",
@@ -47,11 +59,17 @@ export function SettingsView() {
   const settings = state!.settings;
   const tags = state!.tags;
 
-  // Net worth
-  const [assetsInput, setAssetsInput] = useState(String(settings.assetsTotal));
-  const [liabilitiesInput, setLiabilitiesInput] = useState(
-    String(settings.liabilitiesTotal)
-  );
+  // Net worth itemized management
+  const netWorthItems = settings.netWorthItems ?? [];
+  const nwBreakdown = computeNetWorthBreakdown(netWorthItems);
+  const [nwModalOpen, setNwModalOpen] = useState(false);
+  const [editingNwItem, setEditingNwItem] = useState<NetWorthItem | null>(null);
+  const [nwType, setNwType] = useState<NetWorthItemType>("asset");
+  const [nwName, setNwName] = useState("");
+  const [nwCategory, setNwCategory] = useState(ASSET_CATEGORIES[0]);
+  const [nwAmount, setNwAmount] = useState("");
+  const [nwNote, setNwNote] = useState("");
+  const [nwError, setNwError] = useState<string | null>(null);
   const [savingNetWorth, setSavingNetWorth] = useState(false);
 
   // Currency & Timezone
@@ -73,41 +91,99 @@ export function SettingsView() {
   const [wipeError, setWipeError] = useState<string | null>(null);
 
   useEffect(() => {
-    setAssetsInput(String(settings.assetsTotal));
-    setLiabilitiesInput(String(settings.liabilitiesTotal));
     setCurrency(settings.currency);
     setTimezone(settings.timezone);
-  }, [
-    settings.assetsTotal,
-    settings.liabilitiesTotal,
-    settings.currency,
-    settings.timezone,
-  ]);
+  }, [settings.currency, settings.timezone]);
 
-  const parsedAssets = Number(assetsInput) || 0;
-  const parsedLiabilities = Number(liabilitiesInput) || 0;
-  const previewNetWorth = parsedAssets - parsedLiabilities;
+  const displayedAssetsTotal =
+    netWorthItems.length > 0 ? nwBreakdown.assetsTotal : settings.assetsTotal;
+  const displayedLiabilitiesTotal =
+    netWorthItems.length > 0
+      ? nwBreakdown.liabilitiesTotal
+      : settings.liabilitiesTotal;
+  const displayedNetWorth = displayedAssetsTotal - displayedLiabilitiesTotal;
 
-  async function handleSaveNetWorth(e: FormEvent) {
+  function openNewNetWorthItem(defaultType: NetWorthItemType = "asset") {
+    setEditingNwItem(null);
+    setNwType(defaultType);
+    setNwName("");
+    setNwCategory(
+      defaultType === "liability"
+        ? LIABILITY_CATEGORIES[0]
+        : ASSET_CATEGORIES[0]
+    );
+    setNwAmount("");
+    setNwNote("");
+    setNwError(null);
+    setNwModalOpen(true);
+  }
+
+  function openEditNetWorthItem(item: NetWorthItem) {
+    setEditingNwItem(item);
+    setNwType(item.type);
+    setNwName(item.name);
+    setNwCategory(item.category);
+    setNwAmount(String(item.amount));
+    setNwNote(item.note ?? "");
+    setNwError(null);
+    setNwModalOpen(true);
+  }
+
+  async function handleSaveNetWorthItem(e: FormEvent) {
     e.preventDefault();
-    const a = Number(assetsInput);
-    const l = Number(liabilitiesInput);
-    if (!Number.isFinite(a) || a < 0 || !Number.isFinite(l) || l < 0) {
-      notify("error", "Assets and liabilities must be non-negative numbers.");
+    setNwError(null);
+    const amt = Number(nwAmount);
+    if (!nwName.trim() || !Number.isFinite(amt) || amt < 0) {
+      setNwError("Enter an item name and a non-negative balance.");
       return;
     }
+
     setSavingNetWorth(true);
     try {
+      const nextItem: NetWorthItem = {
+        id: editingNwItem?.id ?? crypto.randomUUID(),
+        name: nwName.trim(),
+        type: nwType,
+        category:
+          nwCategory.trim() ||
+          (nwType === "liability" ? "Other Liabilities" : "Other Assets"),
+        amount: Math.round(amt * 100) / 100,
+        note: nwNote.trim() || null,
+      };
+      const updatedItems = editingNwItem
+        ? netWorthItems.map((it) => (it.id === editingNwItem.id ? nextItem : it))
+        : [...netWorthItems, nextItem];
+      await updatePreferences({ netWorthItems: updatedItems });
+      notify(
+        "success",
+        editingNwItem
+          ? `Updated "${nextItem.name}" (${nextItem.category}).`
+          : `Added "${nextItem.name}" under ${nextItem.category}.`
+      );
+      setNwModalOpen(false);
+    } catch (err) {
+      setNwError(
+        err instanceof Error ? err.message : "Failed to save net worth entry."
+      );
+    } finally {
+      setSavingNetWorth(false);
+    }
+  }
+
+  async function handleDeleteNetWorthItem(item: NetWorthItem) {
+    if (!window.confirm(`Remove "${item.name}" from Net Worth?`)) return;
+    setSavingNetWorth(true);
+    try {
+      const updatedItems = netWorthItems.filter((it) => it.id !== item.id);
       await updatePreferences({
-        assetsTotal: a,
-        liabilitiesTotal: l,
-        netWorthConfigured: true,
+        netWorthItems: updatedItems,
+        netWorthConfigured: updatedItems.length > 0,
       });
-      notify("success", "Saved Net Worth totals.");
+      notify("success", `Removed "${item.name}".`);
     } catch (err) {
       notify(
         "error",
-        err instanceof Error ? err.message : "Failed to save Net Worth."
+        err instanceof Error ? err.message : "Failed to remove item."
       );
     } finally {
       setSavingNetWorth(false);
@@ -115,9 +191,17 @@ export function SettingsView() {
   }
 
   async function handleResetNetWorth() {
+    if (
+      !window.confirm(
+        "Reset Net Worth back to Not set and clear all saved asset/liability entries?"
+      )
+    ) {
+      return;
+    }
     setSavingNetWorth(true);
     try {
       await updatePreferences({
+        netWorthItems: [],
         assetsTotal: 0,
         liabilitiesTotal: 0,
         netWorthConfigured: false,
@@ -324,99 +408,248 @@ export function SettingsView() {
 
   return (
     <div className="space-y-6">
-      {/* 16.1 Net Worth Setup */}
+      {/* 16.1 Net Worth Setup (Categorized Assets & Liabilities) */}
       <section id="net-worth" className="ledger-card p-5">
-        <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[#F0EEFC] text-[#6558D3]">
-            <Landmark className="h-5 w-5" />
-          </span>
-          <div>
-            <h2 className="text-base font-semibold text-[#111827]">
-              Net worth setup
-            </h2>
-            <p className="mt-0.5 text-sm text-[#4B5563]">
-              Net Worth is calculated as <strong>total assets − total liabilities</strong>. It is not calculated from monthly income minus expenses.
-            </p>
-          </div>
-        </div>
-
-        <form onSubmit={handleSaveNetWorth} className="mt-4 space-y-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[#F0EEFC] text-[#6558D3]">
+              <Landmark className="h-5 w-5" />
+            </span>
             <div>
-              <label
-                htmlFor="settings-assets"
-                className="mb-1 block text-sm font-medium text-[#111827]"
-              >
-                Total assets ({settings.currency})
-              </label>
-              <input
-                id="settings-assets"
-                type="number"
-                step="any"
-                min="0"
-                required
-                value={assetsInput}
-                onChange={(e) => setAssetsInput(e.target.value)}
-                className="ledger-input"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="settings-liabilities"
-                className="mb-1 block text-sm font-medium text-[#111827]"
-              >
-                Total liabilities ({settings.currency})
-              </label>
-              <input
-                id="settings-liabilities"
-                type="number"
-                step="any"
-                min="0"
-                required
-                value={liabilitiesInput}
-                onChange={(e) => setLiabilitiesInput(e.target.value)}
-                className="ledger-input"
-              />
-            </div>
-
-            <div className="flex flex-col justify-center rounded-[12px] border border-[#E6E8F0] bg-[#F9FAFD] px-4 py-2.5">
-              <span className="text-xs font-medium text-[#6B7280]">
-                Live preview (Assets − Liabilities)
-              </span>
-              <span className="mt-0.5 text-lg font-bold text-[#111827] tabular-nums">
-                {formatCurrency(previewNetWorth, settings.currency)}
-              </span>
+              <h2 className="text-base font-semibold text-[#111827]">
+                Net worth setup (by category)
+              </h2>
+              <p className="mt-0.5 text-sm text-[#4B5563]">
+                Net Worth is calculated as{" "}
+                <strong>total assets − total liabilities</strong>. Add each cash
+                wallet, bank account, investment, or debt below to visualize
+                your breakdown on the Dashboard.
+              </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="submit"
-              disabled={savingNetWorth}
-              className="ledger-btn-primary"
-            >
-              {savingNetWorth ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Saving...
-                </>
-              ) : (
-                "Save net worth"
-              )}
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
             {settings.netWorthConfigured && (
               <button
                 type="button"
                 disabled={savingNetWorth}
                 onClick={handleResetNetWorth}
-                className="ledger-btn-secondary"
+                className="ledger-btn-secondary text-xs"
               >
-                Reset to Not set
+                Reset
               </button>
             )}
+            <button
+              type="button"
+              disabled={savingNetWorth}
+              onClick={() => openNewNetWorthItem("asset")}
+              className="ledger-btn-primary text-xs"
+            >
+              <Plus className="h-4 w-4" />
+              Add asset / liability
+            </button>
           </div>
-        </form>
+        </div>
+
+        {/* Live Totals Strip */}
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="rounded-[12px] border border-[#E6E8F0] bg-[#F9FAFD] px-4 py-3">
+            <span className="text-xs font-medium text-[#6B7280]">
+              Total assets
+            </span>
+            <p className="mt-0.5 text-lg font-bold text-[#15803D] tabular-nums">
+              {settings.netWorthConfigured
+                ? formatCurrency(displayedAssetsTotal, settings.currency)
+                : "Not set"}
+            </p>
+          </div>
+          <div className="rounded-[12px] border border-[#E6E8F0] bg-[#F9FAFD] px-4 py-3">
+            <span className="text-xs font-medium text-[#6B7280]">
+              Total liabilities
+            </span>
+            <p className="mt-0.5 text-lg font-bold text-[#C2410C] tabular-nums">
+              {settings.netWorthConfigured
+                ? formatCurrency(displayedLiabilitiesTotal, settings.currency)
+                : "Not set"}
+            </p>
+          </div>
+          <div className="rounded-[12px] border border-[#DDD6FE] bg-[#F0EEFC]/60 px-4 py-3">
+            <span className="text-xs font-medium text-[#6558D3]">
+              Net worth (Assets − Liabilities)
+            </span>
+            <p className="mt-0.5 text-lg font-bold text-[#111827] tabular-nums">
+              {settings.netWorthConfigured
+                ? formatCurrency(displayedNetWorth, settings.currency)
+                : "Not set"}
+            </p>
+          </div>
+        </div>
+
+        {/* Itemized Assets & Liabilities Lists */}
+        {netWorthItems.length === 0 ? (
+          <div className="mt-4 rounded-[12px] border border-dashed border-[#D8DCE8] bg-[#F9FAFD] p-5 text-sm text-[#4B5563]">
+            {settings.netWorthConfigured ? (
+              <p>
+                You currently have lump-sum totals saved without category
+                details. Click <strong>Add asset / liability</strong> to break
+                them down by category (Cash, Bank &amp; Savings, Investments,
+                etc.) for the Dashboard donut chart.
+              </p>
+            ) : (
+              <p>
+                No asset or liability entries yet. Start by adding your{" "}
+                <strong>Cash</strong> and <strong>Bank &amp; Savings</strong>{" "}
+                balances.
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {/* Assets Column */}
+            <div className="rounded-[14px] border border-[#E6E8F0] bg-white p-4">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[#111827]">
+                  Assets ({netWorthItems.filter((i) => i.type === "asset").length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => openNewNetWorthItem("asset")}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#6558D3] hover:underline"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add asset
+                </button>
+              </div>
+
+              {netWorthItems.filter((i) => i.type === "asset").length === 0 ? (
+                <p className="text-xs text-[#6B7280]">No assets added yet.</p>
+              ) : (
+                <ul className="divide-y divide-[#ECEEF5]">
+                  {netWorthItems
+                    .filter((i) => i.type === "asset")
+                    .map((item) => (
+                      <li
+                        key={item.id}
+                        className="flex items-center justify-between gap-3 py-2.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-sm font-semibold text-[#111827]">
+                              {item.name}
+                            </span>
+                            <span className="rounded-full bg-[#DCFCE7] px-2 py-0.5 text-xs font-medium text-[#15803D]">
+                              {item.category}
+                            </span>
+                          </div>
+                          {item.note && (
+                            <p className="mt-0.5 truncate text-xs text-[#6B7280]">
+                              {item.note}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className="mr-1 text-sm font-bold text-[#111827] tabular-nums">
+                            {formatCurrency(item.amount, settings.currency)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openEditNetWorthItem(item)}
+                            aria-label={`Edit ${item.name}`}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#E6E8F0] text-[#4B5563] hover:bg-[#F6F7FB]"
+                          >
+                            <Edit2 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteNetWorthItem(item)}
+                            aria-label={`Delete ${item.name}`}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#E6E8F0] text-[#6B7280] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </div>
+
+            {/* Liabilities Column */}
+            <div className="rounded-[14px] border border-[#E6E8F0] bg-white p-4">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[#111827]">
+                  Liabilities (
+                  {netWorthItems.filter((i) => i.type === "liability").length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => openNewNetWorthItem("liability")}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#C2410C] hover:underline"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add liability
+                </button>
+              </div>
+
+              {netWorthItems.filter((i) => i.type === "liability").length ===
+              0 ? (
+                <p className="text-xs text-[#6B7280]">
+                  No liabilities recorded.
+                </p>
+              ) : (
+                <ul className="divide-y divide-[#ECEEF5]">
+                  {netWorthItems
+                    .filter((i) => i.type === "liability")
+                    .map((item) => (
+                      <li
+                        key={item.id}
+                        className="flex items-center justify-between gap-3 py-2.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-sm font-semibold text-[#111827]">
+                              {item.name}
+                            </span>
+                            <span className="rounded-full bg-[#FFEDD5] px-2 py-0.5 text-xs font-medium text-[#C2410C]">
+                              {item.category}
+                            </span>
+                          </div>
+                          {item.note && (
+                            <p className="mt-0.5 truncate text-xs text-[#6B7280]">
+                              {item.note}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className="mr-1 text-sm font-bold text-[#C2410C] tabular-nums">
+                            {formatCurrency(item.amount, settings.currency)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openEditNetWorthItem(item)}
+                            aria-label={`Edit ${item.name}`}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#E6E8F0] text-[#4B5563] hover:bg-[#F6F7FB]"
+                          >
+                            <Edit2 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteNetWorthItem(item)}
+                            aria-label={`Delete ${item.name}`}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#E6E8F0] text-[#6B7280] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Currency & Timezone */}
@@ -880,6 +1113,178 @@ export function SettingsView() {
           </button>
         </div>
       </section>
+
+      {/* Add / Edit Net Worth Entry Modal */}
+      <Modal
+        open={nwModalOpen}
+        onClose={() => !savingNetWorth && setNwModalOpen(false)}
+        title={
+          editingNwItem ? "Edit net worth entry" : "Add asset or liability"
+        }
+        description="Categorize your balances to see your Net Worth breakdown donut chart on the Dashboard."
+      >
+        <form onSubmit={handleSaveNetWorthItem} className="space-y-4">
+          <div
+            role="radiogroup"
+            aria-label="Entry type"
+            className="grid grid-cols-2 gap-1.5 rounded-[12px] bg-[#F3F4F8] p-1"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={nwType === "asset"}
+              onClick={() => {
+                setNwType("asset");
+                if (!ASSET_CATEGORIES.includes(nwCategory)) {
+                  setNwCategory(ASSET_CATEGORIES[0]);
+                }
+              }}
+              className={`min-h-[44px] rounded-[10px] text-sm font-semibold transition ${
+                nwType === "asset"
+                  ? "bg-white text-[#15803D] shadow-sm"
+                  : "text-[#4B5563] hover:text-[#111827]"
+              }`}
+            >
+              Asset
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={nwType === "liability"}
+              onClick={() => {
+                setNwType("liability");
+                if (!LIABILITY_CATEGORIES.includes(nwCategory)) {
+                  setNwCategory(LIABILITY_CATEGORIES[0]);
+                }
+              }}
+              className={`min-h-[44px] rounded-[10px] text-sm font-semibold transition ${
+                nwType === "liability"
+                  ? "bg-white text-[#C2410C] shadow-sm"
+                  : "text-[#4B5563] hover:text-[#111827]"
+              }`}
+            >
+              Liability
+            </button>
+          </div>
+
+          <div>
+            <label
+              htmlFor="nw-item-name"
+              className="mb-1 block text-sm font-medium text-[#111827]"
+            >
+              Name
+            </label>
+            <input
+              id="nw-item-name"
+              type="text"
+              required
+              value={nwName}
+              onChange={(e) => setNwName(e.target.value)}
+              placeholder={
+                nwType === "asset"
+                  ? "e.g. Cash Wallet, Main Bank Account, Mutual Fund"
+                  : "e.g. Credit Card Balance, Home Loan"
+              }
+              className="ledger-input"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="nw-item-category"
+                className="mb-1 block text-sm font-medium text-[#111827]"
+              >
+                Category
+              </label>
+              <select
+                id="nw-item-category"
+                value={nwCategory}
+                onChange={(e) => setNwCategory(e.target.value)}
+                className="ledger-input"
+              >
+                {(nwType === "asset"
+                  ? ASSET_CATEGORIES
+                  : LIABILITY_CATEGORIES
+                ).map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="nw-item-amount"
+                className="mb-1 block text-sm font-medium text-[#111827]"
+              >
+                Balance ({settings.currency})
+              </label>
+              <input
+                id="nw-item-amount"
+                type="number"
+                step="any"
+                min="0"
+                required
+                value={nwAmount}
+                onChange={(e) => setNwAmount(e.target.value)}
+                placeholder="0"
+                className="ledger-input"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="nw-item-note"
+              className="mb-1 block text-sm font-medium text-[#111827]"
+            >
+              Note (optional)
+            </label>
+            <input
+              id="nw-item-note"
+              type="text"
+              value={nwNote}
+              onChange={(e) => setNwNote(e.target.value)}
+              placeholder="Optional note or institution"
+              className="ledger-input"
+            />
+          </div>
+
+          {nwError && (
+            <div className="flex items-start gap-2 rounded-[12px] border border-[#FECACA] bg-[#FEF2F2] p-3 text-sm text-[#991B1B]">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{nwError}</span>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={savingNetWorth}
+              onClick={() => setNwModalOpen(false)}
+              className="ledger-btn-secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingNetWorth}
+              className="ledger-btn-primary"
+            >
+              {savingNetWorth ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Saving...
+                </>
+              ) : (
+                "Save entry"
+              )}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Erase Confirmation Modal */}
       <Modal

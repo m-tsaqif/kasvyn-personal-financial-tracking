@@ -6,6 +6,7 @@ import {
   parseLocalizedAmount,
 } from "../src/lib/csv-parser";
 import {
+  computeNetWorthBreakdown,
   computePeriodMetrics,
   formatCurrency,
   getPeriodDateRange,
@@ -102,6 +103,26 @@ describe("format & period math", () => {
 
     expect(formatCurrency(0, "USD")).toBe("$0.00");
     expect(formatCurrency(150000, "IDR")).toContain("150.000");
+  });
+
+  it("groups itemized net worth entries cleanly by asset and liability category", () => {
+    const breakdown = computeNetWorthBreakdown([
+      { id: "1", name: "Wallet", type: "asset", category: "Cash", amount: 2000000 },
+      { id: "2", name: "Main Bank", type: "asset", category: "Bank & Savings", amount: 6000000 },
+      { id: "3", name: "Emergency Bank", type: "asset", category: "Bank & Savings", amount: 2000000 },
+      { id: "4", name: "Credit Card", type: "liability", category: "Credit Card", amount: 1500000 },
+    ]);
+
+    expect(breakdown.assetsTotal).toBe(10000000);
+    expect(breakdown.liabilitiesTotal).toBe(1500000);
+    expect(breakdown.netWorth).toBe(8500000);
+    expect(breakdown.assetsByCategory).toEqual([
+      { category: "Bank & Savings", amount: 8000000, percentage: 80, count: 2 },
+      { category: "Cash", amount: 2000000, percentage: 20, count: 1 },
+    ]);
+    expect(breakdown.liabilitiesByCategory).toEqual([
+      { category: "Credit Card", amount: 1500000, percentage: 100, count: 1 },
+    ]);
   });
 });
 

@@ -18,6 +18,7 @@ import {
   type BudgetItem,
   type Cadence,
   type GoalItem,
+  type NetWorthItem,
   type PreferencesUpdatePayload,
   type RecurringItem,
   type RuleRecord,
@@ -207,6 +208,70 @@ export async function PUT(request: Request) {
         });
       }
       settingsUpdates.subscriptions = cleanSubs;
+    }
+
+    if (body.netWorthItems !== undefined) {
+      if (!Array.isArray(body.netWorthItems)) {
+        return NextResponse.json(
+          { error: "netWorthItems must be an array." },
+          { status: 400 }
+        );
+      }
+      const cleanItems: NetWorthItem[] = [];
+      let sumAssets = 0;
+      let sumLiabilities = 0;
+
+      for (const item of body.netWorthItems) {
+        const name = typeof item?.name === "string" ? item.name.trim() : "";
+        const type = item?.type === "liability" ? "liability" : item?.type === "asset" ? "asset" : null;
+        const category =
+          typeof item?.category === "string" && item.category.trim()
+            ? item.category.trim()
+            : type === "liability"
+              ? "Other Liabilities"
+              : "Other Assets";
+        const amount = Number(item?.amount);
+
+        if (!name || !type || !Number.isFinite(amount) || amount < 0) {
+          return NextResponse.json(
+            {
+              error:
+                "Each net worth entry needs a name, valid type (asset/liability), and non-negative amount.",
+            },
+            { status: 400 }
+          );
+        }
+
+        const rounded = Math.round(amount * 100) / 100;
+        if (type === "liability") sumLiabilities += rounded;
+        else sumAssets += rounded;
+
+        cleanItems.push({
+          id:
+            typeof item.id === "string" && item.id.trim()
+              ? item.id.trim()
+              : crypto.randomUUID(),
+          name,
+          type,
+          category,
+          amount: rounded,
+          note:
+            typeof item.note === "string" && item.note.trim()
+              ? item.note.trim()
+              : null,
+        });
+      }
+
+      settingsUpdates.netWorthItems = cleanItems;
+      if (body.assetsTotal === undefined) {
+        settingsUpdates.assetsTotal = Math.round(sumAssets * 100) / 100;
+      }
+      if (body.liabilitiesTotal === undefined) {
+        settingsUpdates.liabilitiesTotal = Math.round(sumLiabilities * 100) / 100;
+      }
+      if (body.netWorthConfigured === undefined) {
+        settingsUpdates.netWorthConfigured = cleanItems.length > 0;
+      }
     }
 
     if (body.assetsTotal !== undefined) {
