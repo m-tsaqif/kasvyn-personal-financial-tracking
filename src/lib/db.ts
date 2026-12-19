@@ -3,14 +3,13 @@ import path from "path";
 import crypto from "crypto";
 import { Pool } from "pg";
 import {
-  ASSET_CATEGORIES,
-  LIABILITY_CATEGORIES,
   MAX_DOCUMENTS_RETURNED,
   MAX_PROCESSED_DRIVE_IDS,
   MAX_TRANSACTIONS_RETURNED,
   STARTER_ACCOUNTS,
   STARTER_CATEGORIES,
   StorageUnavailableError,
+  buildDefaultNetWorthCategoryAllocations,
   isValidCurrencyCode,
   isValidPeriodKey,
   type CurrencyCode,
@@ -21,6 +20,7 @@ import {
   type DriveSyncMeta,
   type KasvynSettings,
   type KasvynStatePayload,
+  type NetWorthCategoryAllocation,
   type PeriodKey,
   type RuleRecord,
   type TagRecord,
@@ -83,8 +83,7 @@ export function buildEmptySettings(overrides?: {
     liabilitiesTotal: 0,
     netWorthConfigured: false,
     netWorthItems: [],
-    netWorthAssetCategories: [...ASSET_CATEGORIES],
-    netWorthLiabilityCategories: [...LIABILITY_CATEGORIES],
+    netWorthCategoryAllocations: buildDefaultNetWorthCategoryAllocations(),
     selectedPeriod: "all-time",
     currency: defaultCurrency,
     timezone: defaultTimezone,
@@ -253,14 +252,27 @@ function decodeSettingsMap(rawMap: Record<string, unknown>): KasvynSettings {
     netWorthItems: Array.isArray(rawMap.netWorthItems)
       ? rawMap.netWorthItems
       : [],
-    netWorthAssetCategories: strArr(
-      rawMap.netWorthAssetCategories,
-      defaults.netWorthAssetCategories
-    ),
-    netWorthLiabilityCategories: strArr(
-      rawMap.netWorthLiabilityCategories,
-      defaults.netWorthLiabilityCategories
-    ),
+    netWorthCategoryAllocations: Array.isArray(rawMap.netWorthCategoryAllocations)
+      ? (rawMap.netWorthCategoryAllocations as unknown[])
+          .filter(
+            (item): item is NetWorthCategoryAllocation =>
+              Boolean(item) &&
+              typeof item === "object" &&
+              typeof (item as NetWorthCategoryAllocation).category === "string" &&
+              (item as NetWorthCategoryAllocation).category.trim().length > 0 &&
+              typeof (item as NetWorthCategoryAllocation).amount === "number" &&
+              Number.isFinite((item as NetWorthCategoryAllocation).amount) &&
+              (item as NetWorthCategoryAllocation).amount >= 0
+          )
+          .map((item) => ({
+            id:
+              typeof item.id === "string" && item.id.trim()
+                ? item.id.trim()
+                : `nw-cat-${item.category.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+            category: item.category.trim(),
+            amount: Math.round(item.amount * 100) / 100,
+          }))
+      : defaults.netWorthCategoryAllocations,
     selectedPeriod,
     currency,
     timezone,

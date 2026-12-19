@@ -1,20 +1,21 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   AlertTriangle,
+  CheckCircle2,
   Edit2,
   ExternalLink,
   FolderOpen,
   Globe,
   Landmark,
   Loader2,
+  PieChart as PieChartIcon,
   Plus,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
-  SlidersHorizontal,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -22,16 +23,16 @@ import { useKasvyn } from "../KasvynProvider";
 import { Modal } from "../modals/Modal";
 import {
   computeNetWorthBreakdown,
+  computeNetWorthCategoryAllocationBreakdown,
   formatCurrency,
   formatDateTimeInTimezone,
   resolveNetWorthItemAccount,
-  resolveNetWorthItemCategory,
 } from "@/lib/format";
 import {
-  ASSET_CATEGORIES,
   CURRENCY_OPTIONS,
-  LIABILITY_CATEGORIES,
+  buildDefaultNetWorthCategoryAllocations,
   type CurrencyCode,
+  type NetWorthCategoryAllocation,
   type NetWorthItem,
   type NetWorthItemType,
 } from "@/lib/types";
@@ -62,35 +63,54 @@ export function SettingsView() {
   const settings = state!.settings;
   const tags = state!.tags;
 
-  // Net worth itemized management (both Managed Account & Net Worth Category)
+  // Step 1: Net worth by Managed Account (Assets & Liabilities)
   const netWorthItems = settings.netWorthItems ?? [];
-  const assetCategories =
-    settings.netWorthAssetCategories?.length > 0
-      ? settings.netWorthAssetCategories
-      : ASSET_CATEGORIES;
-  const liabilityCategories =
-    settings.netWorthLiabilityCategories?.length > 0
-      ? settings.netWorthLiabilityCategories
-      : LIABILITY_CATEGORIES;
-
   const nwBreakdown = computeNetWorthBreakdown(netWorthItems);
   const [nwModalOpen, setNwModalOpen] = useState(false);
   const [editingNwItem, setEditingNwItem] = useState<NetWorthItem | null>(null);
   const [nwType, setNwType] = useState<NetWorthItemType>("asset");
   const [nwAccount, setNwAccount] = useState(settings.accounts[0] ?? "External");
-  const [nwCategory, setNwCategory] = useState(assetCategories[0]);
   const [nwName, setNwName] = useState("");
   const [nwAmount, setNwAmount] = useState("");
   const [nwNote, setNwNote] = useState("");
   const [nwError, setNwError] = useState<string | null>(null);
   const [savingNetWorth, setSavingNetWorth] = useState(false);
 
-  // Manage Net Worth categories modal
-  const [nwCatModalOpen, setNwCatModalOpen] = useState(false);
-  const [newNwAssetCat, setNewNwAssetCat] = useState("");
-  const [newNwLiabCat, setNewNwLiabCat] = useState("");
+  // Step 2: Net worth by Category allocation (from total Net Worth)
+  const savedCategoryAllocations = useMemo<NetWorthCategoryAllocation[]>(
+    () =>
+      settings.netWorthCategoryAllocations?.length > 0
+        ? settings.netWorthCategoryAllocations
+        : buildDefaultNetWorthCategoryAllocations(),
+    [settings.netWorthCategoryAllocations]
+  );
+  const savedCategoryAllocationsKey = useMemo(
+    () => JSON.stringify(savedCategoryAllocations),
+    [savedCategoryAllocations]
+  );
+  const [categoryDrafts, setCategoryDrafts] = useState<
+    Array<{ id: string; category: string; amountStr: string }>
+  >(() =>
+    savedCategoryAllocations.map((item) => ({
+      id: item.id,
+      category: item.category,
+      amountStr: item.amount > 0 ? String(item.amount) : "",
+    }))
+  );
+  const [newNwCategoryName, setNewNwCategoryName] = useState("");
   const [nwCatError, setNwCatError] = useState<string | null>(null);
   const [savingNwCats, setSavingNwCats] = useState(false);
+
+  useEffect(() => {
+    setCategoryDrafts(
+      savedCategoryAllocations.map((item) => ({
+        id: item.id,
+        category: item.category,
+        amountStr: item.amount > 0 ? String(item.amount) : "",
+      }))
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedCategoryAllocationsKey]);
 
   const unconfiguredManagedAccounts = settings.accounts.filter(
     (acc) =>
@@ -99,50 +119,6 @@ export function SettingsView() {
           resolveNetWorthItemAccount(item).toLowerCase() === acc.toLowerCase()
       )
   );
-
-  function inferDefaultNwCategory(
-    accountName: string,
-    type: NetWorthItemType
-  ): string {
-    const pool = type === "liability" ? liabilityCategories : assetCategories;
-    const lower = accountName.toLowerCase();
-    const direct = pool.find((c) => c.toLowerCase() === lower);
-    if (direct) return direct;
-    if (type === "liability") {
-      if (lower.includes("card") || lower.includes("visa")) {
-        return pool.find((c) => c.toLowerCase().includes("card")) ?? pool[0] ?? "Credit Card";
-      }
-      return pool[0] ?? "Other Liabilities";
-    }
-    if (
-      lower.includes("want") ||
-      lower.includes("fun") ||
-      lower.includes("lifestyle") ||
-      lower.includes("hiburan") ||
-      lower.includes("jajan")
-    ) {
-      return pool.find((c) => c.toLowerCase().includes("want")) ?? pool[0] ?? "Wants";
-    }
-    if (
-      lower.includes("sav") ||
-      lower.includes("tabung") ||
-      lower.includes("darurat") ||
-      lower.includes("emergency") ||
-      lower.includes("invest") ||
-      lower.includes("bibit") ||
-      lower.includes("saham") ||
-      lower.includes("gold") ||
-      lower.includes("emas") ||
-      lower.includes("crypto")
-    ) {
-      return pool.find((c) => c.toLowerCase().includes("sav")) ?? pool[0] ?? "Savings";
-    }
-    return (
-      pool.find((c) => c.toLowerCase().includes("need")) ??
-      pool[0] ??
-      "Needs"
-    );
-  }
 
   // Currency & Timezone
   const [currency, setCurrency] = useState<CurrencyCode>(settings.currency);
@@ -175,6 +151,47 @@ export function SettingsView() {
       : settings.liabilitiesTotal;
   const displayedNetWorth = displayedAssetsTotal - displayedLiabilitiesTotal;
 
+  const parsedCategoryDrafts = useMemo<NetWorthCategoryAllocation[]>(
+    () =>
+      categoryDrafts.map((row) => {
+        const trimmed = row.amountStr.trim();
+        const parsed = trimmed === "" ? 0 : Number(trimmed);
+        return {
+          id: row.id,
+          category: row.category,
+          amount:
+            Number.isFinite(parsed) && parsed >= 0
+              ? Math.round(parsed * 100) / 100
+              : 0,
+        };
+      }),
+    [categoryDrafts]
+  );
+
+  const categoryAllocationSummary = useMemo(
+    () =>
+      computeNetWorthCategoryAllocationBreakdown(
+        parsedCategoryDrafts,
+        displayedNetWorth
+      ),
+    [parsedCategoryDrafts, displayedNetWorth]
+  );
+
+  const hasUnsavedCategoryChanges = useMemo(() => {
+    if (parsedCategoryDrafts.length !== savedCategoryAllocations.length) {
+      return true;
+    }
+    return parsedCategoryDrafts.some((draft, idx) => {
+      const saved = savedCategoryAllocations[idx];
+      return (
+        !saved ||
+        draft.id !== saved.id ||
+        draft.category !== saved.category ||
+        Math.abs(draft.amount - saved.amount) > 0.005
+      );
+    });
+  }, [parsedCategoryDrafts, savedCategoryAllocations]);
+
   function openNewNetWorthItem(
     defaultType: NetWorthItemType = "asset",
     presetAccount?: string
@@ -187,7 +204,6 @@ export function SettingsView() {
         ? unconfiguredManagedAccounts[0] ?? settings.accounts[0] ?? "External"
         : settings.accounts[0] ?? "External");
     setNwAccount(chosenAccount);
-    setNwCategory(inferDefaultNwCategory(chosenAccount, defaultType));
     setNwName("");
     setNwAmount("");
     setNwNote("");
@@ -197,11 +213,9 @@ export function SettingsView() {
 
   function openEditNetWorthItem(item: NetWorthItem) {
     const resolvedAcc = resolveNetWorthItemAccount(item);
-    const resolvedCat = resolveNetWorthItemCategory(item);
     setEditingNwItem(item);
     setNwType(item.type);
     setNwAccount(resolvedAcc);
-    setNwCategory(resolvedCat);
     setNwName(
       item.name.toLowerCase() === resolvedAcc.toLowerCase() ? "" : item.name
     );
@@ -216,11 +230,6 @@ export function SettingsView() {
     setNwError(null);
     const amt = Number(nwAmount);
     const resolvedAccount = nwAccount.trim() || "External";
-    const resolvedCategory =
-      nwCategory.trim() ||
-      (nwType === "liability"
-        ? liabilityCategories[0] ?? "Other Liabilities"
-        : assetCategories[0] ?? "Needs");
     const resolvedName = nwName.trim() || resolvedAccount;
 
     if (!Number.isFinite(amt) || amt < 0) {
@@ -236,7 +245,6 @@ export function SettingsView() {
         type: nwType,
         category: resolvedAccount,
         account: resolvedAccount,
-        netWorthCategory: resolvedCategory,
         amount: Math.round(amt * 100) / 100,
         note: nwNote.trim() || null,
       };
@@ -247,8 +255,8 @@ export function SettingsView() {
       notify(
         "success",
         editingNwItem
-          ? `Updated "${resolvedAccount}" (${resolvedCategory}).`
-          : `Saved "${resolvedAccount}" under ${resolvedCategory}.`
+          ? `Updated balance for "${resolvedAccount}".`
+          : `Saved balance for "${resolvedAccount}".`
       );
       setNwModalOpen(false);
     } catch (err) {
@@ -260,31 +268,108 @@ export function SettingsView() {
     }
   }
 
-  async function handleAddNwCategory(type: NetWorthItemType) {
+  function handleCategoryDraftAmountChange(id: string, value: string) {
     setNwCatError(null);
-    const raw = type === "asset" ? newNwAssetCat : newNwLiabCat;
-    const cleaned = raw.trim();
+    setCategoryDrafts((prev) =>
+      prev.map((row) => (row.id === id ? { ...row, amountStr: value } : row))
+    );
+  }
+
+  function handleFillRemainingForCategory(id: string) {
+    if (displayedNetWorth <= 0 || categoryAllocationSummary.remaining <= 0) {
+      return;
+    }
+    setNwCatError(null);
+    setCategoryDrafts((prev) =>
+      prev.map((row) => {
+        if (row.id !== id) return row;
+        const current = Number(row.amountStr.trim() || "0");
+        const safeCurrent =
+          Number.isFinite(current) && current >= 0 ? current : 0;
+        const nextVal =
+          Math.round((safeCurrent + categoryAllocationSummary.remaining) * 100) /
+          100;
+        return { ...row, amountStr: String(nextVal) };
+      })
+    );
+  }
+
+  async function handleSaveCategoryAllocations(e: FormEvent) {
+    e.preventDefault();
+    setNwCatError(null);
+
+    for (const row of categoryDrafts) {
+      const trimmed = row.amountStr.trim();
+      if (trimmed !== "") {
+        const val = Number(trimmed);
+        if (!Number.isFinite(val) || val < 0) {
+          setNwCatError(
+            `Enter a valid non-negative amount for "${row.category}".`
+          );
+          return;
+        }
+      }
+    }
+
+    if (displayedNetWorth <= 0 && categoryAllocationSummary.allocatedTotal > 0) {
+      setNwCatError(
+        "Set up a positive Net Worth by account in Step 1 before allocating amounts across categories."
+      );
+      return;
+    }
+
+    if (
+      displayedNetWorth > 0 &&
+      categoryAllocationSummary.overAllocatedBy > 0.005
+    ) {
+      setNwCatError(
+        `Allocated total (${formatCurrency(categoryAllocationSummary.allocatedTotal, settings.currency)}) exceeds your Net Worth (${formatCurrency(displayedNetWorth, settings.currency)}) by ${formatCurrency(categoryAllocationSummary.overAllocatedBy, settings.currency)}.`
+      );
+      return;
+    }
+
+    setSavingNwCats(true);
+    try {
+      await updatePreferences({
+        netWorthCategoryAllocations: parsedCategoryDrafts,
+      });
+      notify("success", "Saved Net Worth by category allocation.");
+    } catch (err) {
+      setNwCatError(
+        err instanceof Error
+          ? err.message
+          : "Failed to save category allocation."
+      );
+    } finally {
+      setSavingNwCats(false);
+    }
+  }
+
+  async function handleAddNwCategory() {
+    setNwCatError(null);
+    const cleaned = newNwCategoryName.trim();
     if (!cleaned) return;
-    const currentList =
-      type === "asset" ? assetCategories : liabilityCategories;
-    if (currentList.some((c) => c.toLowerCase() === cleaned.toLowerCase())) {
+    if (
+      categoryDrafts.some(
+        (c) => c.category.toLowerCase() === cleaned.toLowerCase()
+      )
+    ) {
       setNwCatError(`Category "${cleaned}" already exists.`);
       return;
     }
+    const baseList =
+      categoryAllocationSummary.overAllocatedBy > 0.005
+        ? savedCategoryAllocations
+        : parsedCategoryDrafts;
+    const nextList: NetWorthCategoryAllocation[] = [
+      ...baseList,
+      { id: crypto.randomUUID(), category: cleaned, amount: 0 },
+    ];
     setSavingNwCats(true);
     try {
-      if (type === "asset") {
-        await updatePreferences({
-          netWorthAssetCategories: [...currentList, cleaned],
-        });
-        setNewNwAssetCat("");
-      } else {
-        await updatePreferences({
-          netWorthLiabilityCategories: [...currentList, cleaned],
-        });
-        setNewNwLiabCat("");
-      }
-      notify("success", `Added net worth category "${cleaned}".`);
+      await updatePreferences({ netWorthCategoryAllocations: nextList });
+      setNewNwCategoryName("");
+      notify("success", `Added category "${cleaned}".`);
     } catch (err) {
       setNwCatError(
         err instanceof Error ? err.message : "Failed to add category."
@@ -294,23 +379,21 @@ export function SettingsView() {
     }
   }
 
-  async function handleRemoveNwCategory(type: NetWorthItemType, cat: string) {
+  async function handleRemoveNwCategory(id: string, categoryName: string) {
     setNwCatError(null);
-    const currentList =
-      type === "asset" ? assetCategories : liabilityCategories;
-    if (currentList.length <= 1) {
+    if (categoryDrafts.length <= 1) {
       setNwCatError("At least one category must remain.");
       return;
     }
+    const baseList =
+      categoryAllocationSummary.overAllocatedBy > 0.005
+        ? savedCategoryAllocations
+        : parsedCategoryDrafts;
+    const nextList = baseList.filter((item) => item.id !== id);
     setSavingNwCats(true);
     try {
-      const nextList = currentList.filter((c) => c !== cat);
-      if (type === "asset") {
-        await updatePreferences({ netWorthAssetCategories: nextList });
-      } else {
-        await updatePreferences({ netWorthLiabilityCategories: nextList });
-      }
-      notify("success", `Removed net worth category "${cat}".`);
+      await updatePreferences({ netWorthCategoryAllocations: nextList });
+      notify("success", `Removed category "${categoryName}".`);
     } catch (err) {
       setNwCatError(
         err instanceof Error ? err.message : "Failed to remove category."
@@ -321,16 +404,22 @@ export function SettingsView() {
   }
 
   async function handleResetNwCategories() {
+    if (
+      !window.confirm(
+        "Reset Net Worth categories back to defaults (Needs, Wants, Savings) with Rp 0 allocations?"
+      )
+    ) {
+      return;
+    }
     setNwCatError(null);
     setSavingNwCats(true);
     try {
       await updatePreferences({
-        netWorthAssetCategories: [...ASSET_CATEGORIES],
-        netWorthLiabilityCategories: [...LIABILITY_CATEGORIES],
+        netWorthCategoryAllocations: buildDefaultNetWorthCategoryAllocations(),
       });
       notify(
         "success",
-        "Reset net worth categories to defaults (Needs, Wants, Savings)."
+        "Reset Net Worth categories to defaults (Needs, Wants, Savings)."
       );
     } catch (err) {
       setNwCatError(
@@ -364,7 +453,7 @@ export function SettingsView() {
   async function handleResetNetWorth() {
     if (
       !window.confirm(
-        "Reset Net Worth back to Not set and clear all saved asset/liability entries?"
+        "Reset Net Worth back to Not set and clear all saved account balances and category allocations?"
       )
     ) {
       return;
@@ -376,6 +465,10 @@ export function SettingsView() {
         assetsTotal: 0,
         liabilitiesTotal: 0,
         netWorthConfigured: false,
+        netWorthCategoryAllocations: savedCategoryAllocations.map((item) => ({
+          ...item,
+          amount: 0,
+        })),
       });
       notify("info", "Reset Net Worth back to Not set.");
     } catch (err) {
@@ -579,7 +672,7 @@ export function SettingsView() {
 
   return (
     <div className="space-y-6">
-      {/* 16.1 Net Worth Setup (Categorized Assets & Liabilities) */}
+      {/* 16.1 Step 1: Net Worth by Account */}
       <section id="net-worth" className="ledger-card p-5">
         <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
           <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -587,30 +680,24 @@ export function SettingsView() {
               <Landmark className="h-5 w-5" />
             </span>
             <div className="min-w-0">
-              <h2 className="text-base font-semibold text-[#111827]">
-                Net worth setup (by account &amp; category)
-              </h2>
-              <p className="mt-0.5 max-w-2xl text-sm text-[#4B5563]">
-                Net Worth is calculated as{" "}
-                <strong>total assets − total liabilities</strong>. Assign each
-                balance to a Managed account and Net worth category to power
-                both breakdown charts on the Dashboard.
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-[#F0EEFC] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[#6558D3]">
+                  Step 1
+                </span>
+                <h2 className="text-base font-semibold text-[#111827]">
+                  Net worth by account
+                </h2>
+              </div>
+              <p className="mt-1 max-w-2xl text-sm text-[#4B5563]">
+                Enter balances for each Managed account first. Net Worth is
+                calculated as{" "}
+                <strong>total assets − total liabilities</strong> and powers the{" "}
+                <strong>Net worth by account</strong> chart on the Dashboard.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setNwCatError(null);
-                setNwCatModalOpen(true);
-              }}
-              className="ledger-btn-secondary whitespace-nowrap px-3.5 text-sm"
-            >
-              <SlidersHorizontal className="h-4 w-4 shrink-0" />
-              Categories
-            </button>
+          <div className="flex shrink-0 items-center gap-2">
             {settings.netWorthConfigured && (
               <button
                 type="button"
@@ -657,7 +744,7 @@ export function SettingsView() {
           </div>
           <div className="rounded-[12px] border border-[#DDD6FE] bg-[#F0EEFC]/60 px-4 py-3">
             <span className="text-xs font-medium text-[#6558D3]">
-              Net worth (Assets − Liabilities)
+              Total Net Worth (Assets − Liabilities)
             </span>
             <p className="mt-0.5 text-lg font-bold text-[#111827] tabular-nums">
               {settings.netWorthConfigured
@@ -686,144 +773,6 @@ export function SettingsView() {
             ))}
           </div>
         )}
-
-        {/* Net Worth by Category Breakdown & Customizer in Settings */}
-        <div className="mt-4 rounded-[14px] border border-[#E6E8F0] bg-[#FAFBFD] p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-semibold text-[#111827]">
-                Net worth by category
-              </h3>
-              <p className="text-xs text-[#6B7280]">
-                Default buckets: Needs, Wants, Savings. Add or remove categories anytime.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setNwCatError(null);
-                setNwCatModalOpen(true);
-              }}
-              className="text-xs font-semibold text-[#6558D3] hover:underline"
-            >
-              Manage all categories
-            </button>
-          </div>
-
-          {/* Customizable Asset Categories Bar */}
-          <div className="mt-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-            <ul className="flex flex-wrap items-center gap-2">
-              {assetCategories.map((cat) => (
-                <li
-                  key={cat}
-                  className="inline-flex items-center gap-1 rounded-full border border-[#DDD6FE] bg-white py-1 pl-3 pr-1.5 text-xs font-medium text-[#111827]"
-                >
-                  <span>{cat}</span>
-                  <button
-                    type="button"
-                    disabled={savingNwCats}
-                    onClick={() => handleRemoveNwCategory("asset", cat)}
-                    aria-label={`Remove net worth category ${cat}`}
-                    className="inline-flex h-5 w-5 items-center justify-center rounded-full text-[#6B7280] hover:bg-[#FEE2E2] hover:text-[#DC2626]"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-
-            <div className="flex shrink-0 items-center gap-1.5">
-              <input
-                type="text"
-                value={newNwAssetCat}
-                onChange={(e) => setNewNwAssetCat(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    handleAddNwCategory("asset");
-                  }
-                }}
-                placeholder="Add category..."
-                aria-label="Add net worth category"
-                className="ledger-input h-9 w-40 py-1 text-xs sm:w-44"
-              />
-              <button
-                type="button"
-                disabled={savingNwCats}
-                onClick={() => handleAddNwCategory("asset")}
-                className="ledger-btn-secondary min-h-[36px] shrink-0 px-3 py-1 text-xs"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Add
-              </button>
-            </div>
-          </div>
-
-          {nwCatError && !nwCatModalOpen && (
-            <div
-              role="alert"
-              className="mt-2.5 flex items-start gap-2 rounded-[10px] border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]"
-            >
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>{nwCatError}</span>
-            </div>
-          )}
-
-          {(nwBreakdown.assetsByCategory.length > 0 ||
-            nwBreakdown.liabilitiesByCategory.length > 0) && (
-            <div className="mt-3.5 grid grid-cols-1 gap-3 border-t border-[#E6E8F0] pt-3.5 sm:grid-cols-2 lg:grid-cols-3">
-              {nwBreakdown.assetsByCategory.map((slice) => (
-                <div
-                  key={`asset-${slice.category}`}
-                  className="rounded-[12px] border border-[#E6E8F0] bg-white p-3"
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold text-[#111827]">
-                      {slice.category}
-                    </span>
-                    <span className="font-semibold text-[#15803D]">
-                      {slice.percentage.toFixed(1)}%
-                    </span>
-                  </div>
-                  <p className="mt-1 text-sm font-bold text-[#111827] tabular-nums">
-                    {formatCurrency(slice.amount, settings.currency)}
-                  </p>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#ECEEF5]">
-                    <div
-                      className="h-full rounded-full bg-[#6558D3]"
-                      style={{ width: `${Math.min(slice.percentage, 100)}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-
-              {nwBreakdown.liabilitiesByCategory.map((slice) => (
-                <div
-                  key={`liab-${slice.category}`}
-                  className="rounded-[12px] border border-[#FED7AA] bg-[#FFFDFB] p-3"
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold text-[#111827]">
-                      {slice.category} (Liability)
-                    </span>
-                    <span className="font-semibold text-[#C2410C]">
-                      {slice.percentage.toFixed(1)}%
-                    </span>
-                  </div>
-                  <p className="mt-1 text-sm font-bold text-[#C2410C] tabular-nums">
-                    -{formatCurrency(slice.amount, settings.currency)}
-                  </p>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#FFEDD5]">
-                    <div
-                      className="h-full rounded-full bg-[#EA580C]"
-                      style={{ width: `${Math.min(slice.percentage, 100)}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
 
         {/* Itemized Assets & Liabilities Lists */}
         {netWorthItems.length === 0 ? (
@@ -869,7 +818,6 @@ export function SettingsView() {
                     .filter((i) => i.type === "asset")
                     .map((item) => {
                       const accLabel = resolveNetWorthItemAccount(item);
-                      const catLabel = resolveNetWorthItemCategory(item);
                       return (
                         <li
                           key={item.id}
@@ -879,9 +827,6 @@ export function SettingsView() {
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="truncate text-sm font-semibold text-[#111827]">
                                 {accLabel}
-                              </span>
-                              <span className="rounded-full bg-[#F0EEFC] px-2 py-0.5 text-xs font-medium text-[#6558D3]">
-                                {catLabel}
                               </span>
                               {item.name &&
                                 item.name.toLowerCase() !==
@@ -954,7 +899,6 @@ export function SettingsView() {
                     .filter((i) => i.type === "liability")
                     .map((item) => {
                       const accLabel = resolveNetWorthItemAccount(item);
-                      const catLabel = resolveNetWorthItemCategory(item);
                       return (
                         <li
                           key={item.id}
@@ -965,13 +909,10 @@ export function SettingsView() {
                               <span className="truncate text-sm font-semibold text-[#111827]">
                                 {accLabel}
                               </span>
-                              <span className="rounded-full bg-[#FFEDD5] px-2 py-0.5 text-xs font-medium text-[#C2410C]">
-                                {catLabel}
-                              </span>
                               {item.name &&
                                 item.name.toLowerCase() !==
                                   accLabel.toLowerCase() && (
-                                  <span className="rounded-full bg-[#FEF2F2] px-2 py-0.5 text-xs font-medium text-[#991B1B]">
+                                  <span className="rounded-full bg-[#FFEDD5] px-2 py-0.5 text-xs font-medium text-[#C2410C]">
                                     {item.name}
                                   </span>
                                 )}
@@ -1012,6 +953,286 @@ export function SettingsView() {
             </div>
           </div>
         )}
+      </section>
+
+      {/* 16.1b Step 2: Net Worth by Category (Allocated from Total Net Worth) */}
+      <section id="net-worth-categories" className="ledger-card p-5">
+        <form onSubmit={handleSaveCategoryAllocations}>
+          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[#DCFCE7] text-[#15803D]">
+                <PieChartIcon className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-full bg-[#DCFCE7] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[#15803D]">
+                    Step 2
+                  </span>
+                  <h2 className="text-base font-semibold text-[#111827]">
+                    Net worth by category
+                  </h2>
+                </div>
+                <p className="mt-1 max-w-2xl text-sm text-[#4B5563]">
+                  Allocate your total Net Worth from Step 1 across your chosen
+                  categories (defaults: <strong>Needs</strong>,{" "}
+                  <strong>Wants</strong>, <strong>Savings</strong>). Add or
+                  remove categories anytime to customize the{" "}
+                  <strong>Net worth by category</strong> donut chart.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                disabled={savingNwCats}
+                onClick={handleResetNwCategories}
+                className="ledger-btn-secondary whitespace-nowrap px-3.5 text-sm"
+              >
+                <RotateCcw className="h-4 w-4 shrink-0" />
+                Reset defaults
+              </button>
+              <button
+                type="submit"
+                disabled={savingNwCats}
+                className="ledger-btn-primary whitespace-nowrap px-4 text-sm"
+              >
+                {savingNwCats ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Saving...
+                  </>
+                ) : (
+                  "Save allocation"
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Allocation Progress Strip */}
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-[12px] border border-[#E6E8F0] bg-[#F9FAFD] px-4 py-3">
+              <span className="text-xs font-medium text-[#6B7280]">
+                Total Net Worth (from Step 1)
+              </span>
+              <p className="mt-0.5 text-lg font-bold text-[#111827] tabular-nums">
+                {settings.netWorthConfigured
+                  ? formatCurrency(displayedNetWorth, settings.currency)
+                  : "Not set"}
+              </p>
+            </div>
+
+            <div className="rounded-[12px] border border-[#E6E8F0] bg-[#F9FAFD] px-4 py-3">
+              <span className="text-xs font-medium text-[#6B7280]">
+                Allocated across categories
+              </span>
+              <p className="mt-0.5 text-lg font-bold text-[#6558D3] tabular-nums">
+                {formatCurrency(
+                  categoryAllocationSummary.allocatedTotal,
+                  settings.currency
+                )}
+                {displayedNetWorth > 0 && (
+                  <span className="ml-1.5 text-xs font-semibold text-[#6B7280]">
+                    (
+                    {Math.round(
+                      (categoryAllocationSummary.allocatedTotal /
+                        displayedNetWorth) *
+                        1000
+                    ) / 10}
+                    %)
+                  </span>
+                )}
+              </p>
+            </div>
+
+            <div
+              className={`rounded-[12px] border px-4 py-3 ${
+                categoryAllocationSummary.overAllocatedBy > 0.005
+                  ? "border-[#FECACA] bg-[#FEF2F2]"
+                  : displayedNetWorth > 0 &&
+                      Math.abs(categoryAllocationSummary.remaining) <= 0.005 &&
+                      categoryAllocationSummary.allocatedTotal > 0
+                    ? "border-[#BBF7D0] bg-[#F0FDF4]"
+                    : "border-[#E6E8F0] bg-[#F9FAFD]"
+              }`}
+            >
+              <span className="text-xs font-medium text-[#6B7280]">
+                {categoryAllocationSummary.overAllocatedBy > 0.005
+                  ? "Over-allocated by"
+                  : "Remaining to allocate"}
+              </span>
+              <div className="mt-0.5 flex items-center gap-1.5">
+                {displayedNetWorth > 0 &&
+                  Math.abs(categoryAllocationSummary.remaining) <= 0.005 &&
+                  categoryAllocationSummary.allocatedTotal > 0 && (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[#15803D]" />
+                  )}
+                <p
+                  className={`text-lg font-bold tabular-nums ${
+                    categoryAllocationSummary.overAllocatedBy > 0.005
+                      ? "text-[#DC2626]"
+                      : displayedNetWorth > 0 &&
+                          Math.abs(categoryAllocationSummary.remaining) <= 0.005 &&
+                          categoryAllocationSummary.allocatedTotal > 0
+                        ? "text-[#15803D]"
+                        : "text-[#111827]"
+                  }`}
+                >
+                  {displayedNetWorth <= 0
+                    ? "—"
+                    : categoryAllocationSummary.overAllocatedBy > 0.005
+                      ? formatCurrency(
+                          categoryAllocationSummary.overAllocatedBy,
+                          settings.currency
+                        )
+                      : formatCurrency(
+                          Math.max(0, categoryAllocationSummary.remaining),
+                          settings.currency
+                        )}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {displayedNetWorth <= 0 && (
+            <div className="mt-4 rounded-[12px] border border-dashed border-[#D8DCE8] bg-[#F9FAFD] px-4 py-3 text-xs text-[#4B5563]">
+              Complete <strong>Step 1 (Net worth by account)</strong> with a
+              positive Net Worth first so you can allocate it across your
+              categories below. You can still add or remove category names now.
+            </div>
+          )}
+
+          {/* Category Allocation Rows */}
+          <div className="mt-4 divide-y divide-[#ECEEF5] rounded-[14px] border border-[#E6E8F0] bg-white">
+            {categoryDrafts.map((row) => {
+              const numVal = Number(row.amountStr.trim() || "0");
+              const safeVal =
+                Number.isFinite(numVal) && numVal >= 0 ? numVal : 0;
+              const pct =
+                displayedNetWorth > 0
+                  ? Math.round((safeVal / displayedNetWorth) * 1000) / 10
+                  : 0;
+              return (
+                <div
+                  key={row.id}
+                  className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2 sm:justify-start">
+                      <label
+                        htmlFor={`nw-cat-input-${row.id}`}
+                        className="truncate text-sm font-semibold text-[#111827]"
+                      >
+                        {row.category}
+                      </label>
+                      {displayedNetWorth > 0 && (
+                        <span className="rounded-full bg-[#F0EEFC] px-2 py-0.5 text-xs font-semibold text-[#6558D3] tabular-nums">
+                          {pct.toFixed(1)}%
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-2 h-1.5 w-full max-w-md overflow-hidden rounded-full bg-[#ECEEF5]">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          pct > 100 ? "bg-[#DC2626]" : "bg-[#6558D3]"
+                        }`}
+                        style={{ width: `${Math.min(Math.max(pct, 0), 100)}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <div className="relative w-44 sm:w-48">
+                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#6B7280]">
+                        {settings.currency}
+                      </span>
+                      <input
+                        id={`nw-cat-input-${row.id}`}
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={row.amountStr}
+                        onChange={(e) =>
+                          handleCategoryDraftAmountChange(row.id, e.target.value)
+                        }
+                        placeholder="0"
+                        className="ledger-input pl-12 text-right font-semibold tabular-nums"
+                      />
+                    </div>
+
+                    {displayedNetWorth > 0 &&
+                      categoryAllocationSummary.remaining > 0.005 && (
+                        <button
+                          type="button"
+                          onClick={() => handleFillRemainingForCategory(row.id)}
+                          title={`Add remaining ${formatCurrency(categoryAllocationSummary.remaining, settings.currency)} to ${row.category}`}
+                          className="ledger-btn-secondary min-h-[40px] shrink-0 whitespace-nowrap px-2.5 text-xs"
+                        >
+                          + Fill
+                        </button>
+                      )}
+
+                    <button
+                      type="button"
+                      disabled={savingNwCats || categoryDrafts.length <= 1}
+                      onClick={() =>
+                        handleRemoveNwCategory(row.id, row.category)
+                      }
+                      aria-label={`Remove category ${row.category}`}
+                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#E6E8F0] text-[#6B7280] hover:bg-[#FEF2F2] hover:text-[#DC2626] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Inline Add New Custom Category Row */}
+            <div className="flex flex-col gap-2 bg-[#FAFBFD] p-3.5 sm:flex-row sm:items-center">
+              <input
+                type="text"
+                value={newNwCategoryName}
+                onChange={(e) => setNewNwCategoryName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddNwCategory();
+                  }
+                }}
+                placeholder="Add custom category (e.g. Emergency Fund, Investments, Education)"
+                aria-label="New net worth category"
+                className="ledger-input flex-1 text-sm"
+              />
+              <button
+                type="button"
+                disabled={savingNwCats || !newNwCategoryName.trim()}
+                onClick={handleAddNwCategory}
+                className="ledger-btn-secondary shrink-0 whitespace-nowrap px-4 text-sm"
+              >
+                <Plus className="h-4 w-4 shrink-0" />
+                Add category
+              </button>
+            </div>
+          </div>
+
+          {nwCatError && (
+            <div
+              role="alert"
+              className="mt-3 flex items-start gap-2 rounded-[12px] border border-[#FECACA] bg-[#FEF2F2] p-3 text-sm text-[#991B1B]"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{nwCatError}</span>
+            </div>
+          )}
+
+          {hasUnsavedCategoryChanges && (
+            <p className="mt-2.5 text-xs font-medium text-[#6558D3]">
+              You have unsaved category allocation changes — click{" "}
+              <strong>Save allocation</strong> to update your Dashboard chart.
+            </p>
+          )}
+        </form>
       </section>
 
       {/* Currency & Timezone */}
@@ -1481,9 +1702,9 @@ export function SettingsView() {
         open={nwModalOpen}
         onClose={() => !savingNetWorth && setNwModalOpen(false)}
         title={
-          editingNwItem ? "Edit net worth balance" : "Add asset or liability"
+          editingNwItem ? "Edit account balance" : "Add asset or liability"
         }
-        description="Assign both a Managed account and a Net worth category to update both Dashboard donut charts automatically."
+        description="Select a Managed account and enter its current balance to update your Total Net Worth."
       >
         <form onSubmit={handleSaveNetWorthItem} className="space-y-4">
           <div
@@ -1495,12 +1716,7 @@ export function SettingsView() {
               type="button"
               role="radio"
               aria-checked={nwType === "asset"}
-              onClick={() => {
-                setNwType("asset");
-                if (!assetCategories.includes(nwCategory)) {
-                  setNwCategory(inferDefaultNwCategory(nwAccount, "asset"));
-                }
-              }}
+              onClick={() => setNwType("asset")}
               className={`min-h-[44px] rounded-[10px] text-sm font-semibold transition ${
                 nwType === "asset"
                   ? "bg-white text-[#15803D] shadow-sm"
@@ -1513,12 +1729,7 @@ export function SettingsView() {
               type="button"
               role="radio"
               aria-checked={nwType === "liability"}
-              onClick={() => {
-                setNwType("liability");
-                if (!liabilityCategories.includes(nwCategory)) {
-                  setNwCategory(inferDefaultNwCategory(nwAccount, "liability"));
-                }
-              }}
+              onClick={() => setNwType("liability")}
               className={`min-h-[44px] rounded-[10px] text-sm font-semibold transition ${
                 nwType === "liability"
                   ? "bg-white text-[#C2410C] shadow-sm"
@@ -1540,13 +1751,7 @@ export function SettingsView() {
               <select
                 id="nw-item-account"
                 value={nwAccount}
-                onChange={(e) => {
-                  const nextAcc = e.target.value;
-                  setNwAccount(nextAcc);
-                  if (!editingNwItem) {
-                    setNwCategory(inferDefaultNwCategory(nextAcc, nwType));
-                  }
-                }}
+                onChange={(e) => setNwAccount(e.target.value)}
                 className="ledger-input"
               >
                 {settings.accounts.length > 0 && (
@@ -1569,37 +1774,6 @@ export function SettingsView() {
 
             <div>
               <label
-                htmlFor="nw-item-category"
-                className="mb-1 block text-sm font-medium text-[#111827]"
-              >
-                Net worth category
-              </label>
-              <select
-                id="nw-item-category"
-                value={nwCategory}
-                onChange={(e) => setNwCategory(e.target.value)}
-                className="ledger-input"
-              >
-                {(nwType === "asset" ? assetCategories : liabilityCategories).map(
-                  (cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  )
-                )}
-                {nwCategory &&
-                  !(
-                    nwType === "asset" ? assetCategories : liabilityCategories
-                  ).includes(nwCategory) && (
-                    <option value={nwCategory}>{nwCategory}</option>
-                  )}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label
                 htmlFor="nw-item-amount"
                 className="mb-1 block text-sm font-medium text-[#111827]"
               >
@@ -1617,7 +1791,9 @@ export function SettingsView() {
                 className="ledger-input"
               />
             </div>
+          </div>
 
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label
                 htmlFor="nw-item-name"
@@ -1634,23 +1810,23 @@ export function SettingsView() {
                 className="ledger-input"
               />
             </div>
-          </div>
 
-          <div>
-            <label
-              htmlFor="nw-item-note"
-              className="mb-1 block text-sm font-medium text-[#111827]"
-            >
-              Note (optional)
-            </label>
-            <input
-              id="nw-item-note"
-              type="text"
-              value={nwNote}
-              onChange={(e) => setNwNote(e.target.value)}
-              placeholder="Optional note"
-              className="ledger-input"
-            />
+            <div>
+              <label
+                htmlFor="nw-item-note"
+                className="mb-1 block text-sm font-medium text-[#111827]"
+              >
+                Note (optional)
+              </label>
+              <input
+                id="nw-item-note"
+                type="text"
+                value={nwNote}
+                onChange={(e) => setNwNote(e.target.value)}
+                placeholder="Optional note"
+                className="ledger-input"
+              />
+            </div>
           </div>
 
           {nwError && (
@@ -1685,149 +1861,6 @@ export function SettingsView() {
             </button>
           </div>
         </form>
-      </Modal>
-
-      {/* Manage Net Worth Categories Modal */}
-      <Modal
-        open={nwCatModalOpen}
-        onClose={() => !savingNwCats && setNwCatModalOpen(false)}
-        title="Manage net worth categories"
-        description="Customize the asset and liability categories used in Settings and the Dashboard Net worth by category chart."
-        maxWidthClass="max-w-xl"
-      >
-        <div className="space-y-5">
-          {nwCatError && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-[12px] border border-[#FECACA] bg-[#FEF2F2] p-3 text-sm text-[#991B1B]"
-            >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{nwCatError}</span>
-            </div>
-          )}
-
-          {/* Asset Categories */}
-          <div>
-            <h3 className="text-sm font-semibold text-[#111827]">
-              Asset categories ({assetCategories.length})
-            </h3>
-            <div className="mt-2 flex gap-2">
-              <input
-                type="text"
-                value={newNwAssetCat}
-                onChange={(e) => setNewNwAssetCat(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    handleAddNwCategory("asset");
-                  }
-                }}
-                placeholder="e.g. Emergency Fund, Investments, Education"
-                aria-label="New asset category"
-                className="ledger-input"
-              />
-              <button
-                type="button"
-                disabled={savingNwCats}
-                onClick={() => handleAddNwCategory("asset")}
-                className="ledger-btn-secondary shrink-0 px-3.5"
-              >
-                <Plus className="h-4 w-4" />
-                Add
-              </button>
-            </div>
-            <ul className="mt-2.5 flex flex-wrap gap-2">
-              {assetCategories.map((cat) => (
-                <li
-                  key={cat}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#E6E8F0] bg-[#FAFBFD] py-1 pl-3 pr-1.5 text-xs font-medium text-[#111827]"
-                >
-                  <span>{cat}</span>
-                  <button
-                    type="button"
-                    disabled={savingNwCats}
-                    onClick={() => handleRemoveNwCategory("asset", cat)}
-                    aria-label={`Remove asset category ${cat}`}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[#6B7280] hover:bg-[#FEE2E2] hover:text-[#DC2626]"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Liability Categories */}
-          <div className="border-t border-[#ECEEF5] pt-4">
-            <h3 className="text-sm font-semibold text-[#111827]">
-              Liability categories ({liabilityCategories.length})
-            </h3>
-            <div className="mt-2 flex gap-2">
-              <input
-                type="text"
-                value={newNwLiabCat}
-                onChange={(e) => setNewNwLiabCat(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    handleAddNwCategory("liability");
-                  }
-                }}
-                placeholder="e.g. Mortgage, Vehicle Loan"
-                aria-label="New liability category"
-                className="ledger-input"
-              />
-              <button
-                type="button"
-                disabled={savingNwCats}
-                onClick={() => handleAddNwCategory("liability")}
-                className="ledger-btn-secondary shrink-0 px-3.5"
-              >
-                <Plus className="h-4 w-4" />
-                Add
-              </button>
-            </div>
-            <ul className="mt-2.5 flex flex-wrap gap-2">
-              {liabilityCategories.map((cat) => (
-                <li
-                  key={cat}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#FED7AA] bg-[#FFFDFB] py-1 pl-3 pr-1.5 text-xs font-medium text-[#9A3412]"
-                >
-                  <span>{cat}</span>
-                  <button
-                    type="button"
-                    disabled={savingNwCats}
-                    onClick={() => handleRemoveNwCategory("liability", cat)}
-                    aria-label={`Remove liability category ${cat}`}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[#9A3412]/70 hover:bg-[#FEE2E2] hover:text-[#DC2626]"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 pt-2">
-            <button
-              type="button"
-              disabled={savingNwCats}
-              onClick={handleResetNwCategories}
-              className="ledger-btn-secondary text-xs"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reset defaults
-            </button>
-            <button
-              type="button"
-              disabled={savingNwCats}
-              onClick={() => setNwCatModalOpen(false)}
-              className="ledger-btn-primary"
-            >
-              Done
-            </button>
-          </div>
-        </div>
       </Modal>
 
       {/* Erase Confirmation Modal */}

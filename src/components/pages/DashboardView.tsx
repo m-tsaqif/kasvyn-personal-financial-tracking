@@ -35,6 +35,7 @@ import { PeriodSelector } from "../PeriodSelector";
 import {
   computeCashFlowSeries,
   computeNetWorthBreakdown,
+  computeNetWorthCategoryAllocationBreakdown,
   computePeriodMetrics,
   computeSpendingByCategory,
   filterTransactionsByPeriod,
@@ -82,9 +83,6 @@ const LIABILITY_DONUT_COLORS = [
 export function DashboardView() {
   const { state, detected, openAddEntry, openImport } = useKasvyn();
   const [nwAccountTab, setNwAccountTab] = useState<"asset" | "liability">(
-    "asset"
-  );
-  const [nwCategoryTab, setNwCategoryTab] = useState<"asset" | "liability">(
     "asset"
   );
 
@@ -193,27 +191,16 @@ export function DashboardView() {
       ? LIABILITY_DONUT_COLORS
       : ASSET_DONUT_COLORS;
 
-  const hasCategoryAssets = netWorthBreakdown.assetsByCategory.length > 0;
-  const hasCategoryLiabilities =
-    netWorthBreakdown.liabilitiesByCategory.length > 0;
-  const effectiveCategoryTab: "asset" | "liability" =
-    nwCategoryTab === "liability" && hasCategoryLiabilities
-      ? "liability"
-      : hasCategoryAssets
-        ? "asset"
-        : hasCategoryLiabilities
-          ? "liability"
-          : "asset";
-  const activeCategorySlices =
-    effectiveCategoryTab === "liability"
-      ? netWorthBreakdown.liabilitiesByCategory
-      : netWorthBreakdown.assetsByCategory;
-  const activeCategoryColors =
-    effectiveCategoryTab === "liability"
-      ? LIABILITY_DONUT_COLORS
-      : CATEGORY_DONUT_COLORS;
-
   const netWorth = settings.assetsTotal - settings.liabilitiesTotal;
+
+  const categoryAllocationBreakdown = useMemo(
+    () =>
+      computeNetWorthCategoryAllocationBreakdown(
+        settings.netWorthCategoryAllocations ?? [],
+        netWorth
+      ),
+    [settings.netWorthCategoryAllocations, netWorth]
+  );
 
   return (
     <div className="space-y-6">
@@ -748,48 +735,15 @@ export function DashboardView() {
                 Net worth by category
               </h2>
               <p className="text-xs text-[#6B7280]">
-                Allocation by asset &amp; liability category
+                {settings.netWorthConfigured && netWorth > 0
+                  ? `Allocation of ${formatCurrency(netWorth, currency)} total net worth`
+                  : "Needs, Wants, Savings & custom categories"}
               </p>
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
-              {hasCategoryAssets && hasCategoryLiabilities && (
-                <div
-                  role="tablist"
-                  aria-label="Net worth by category view"
-                  className="inline-flex rounded-[10px] bg-[#F3F4F8] p-1 text-xs font-semibold"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={effectiveCategoryTab === "asset"}
-                    onClick={() => setNwCategoryTab("asset")}
-                    className={`min-h-[32px] rounded-[8px] px-2.5 transition ${
-                      effectiveCategoryTab === "asset"
-                        ? "bg-white text-[#15803D] shadow-sm"
-                        : "text-[#4B5563] hover:text-[#111827]"
-                    }`}
-                  >
-                    Assets
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={effectiveCategoryTab === "liability"}
-                    onClick={() => setNwCategoryTab("liability")}
-                    className={`min-h-[32px] rounded-[8px] px-2.5 transition ${
-                      effectiveCategoryTab === "liability"
-                        ? "bg-white text-[#C2410C] shadow-sm"
-                        : "text-[#4B5563] hover:text-[#111827]"
-                    }`}
-                  >
-                    Liabilities
-                  </button>
-                </div>
-              )}
-
               <Link
-                href="/settings#net-worth"
+                href="/settings#net-worth-categories"
                 className="inline-flex min-h-[34px] items-center gap-1 rounded-[10px] border border-[#E6E8F0] bg-white px-2.5 text-xs font-semibold text-[#6558D3] transition hover:bg-[#F6F7FB]"
               >
                 <Settings className="h-3.5 w-3.5" />
@@ -798,19 +752,41 @@ export function DashboardView() {
             </div>
           </div>
 
-          {activeCategorySlices.length === 0 ? (
+          {categoryAllocationBreakdown.overAllocatedBy > 0.005 && (
+            <div className="mb-3 flex items-center gap-2 rounded-[10px] border border-[#FED7AA] bg-[#FFF7ED] px-3 py-2 text-xs text-[#9A3412]">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                Allocated total exceeds current Net Worth by{" "}
+                <strong>
+                  {formatCurrency(
+                    categoryAllocationBreakdown.overAllocatedBy,
+                    currency
+                  )}
+                </strong>
+                . Adjust in Settings.
+              </span>
+            </div>
+          )}
+
+          {categoryAllocationBreakdown.slices.length === 0 ? (
             <div className="flex min-h-[220px] flex-col items-center justify-center rounded-[12px] border border-dashed border-[#D8DCE8] bg-[#F9FAFD] p-6 text-center">
               <p className="text-sm font-medium text-[#4B5563]">
-                {settings.netWorthConfigured
-                  ? "Net worth is stored as a single total without a category breakdown."
-                  : "Categorize your assets and liabilities in Settings to see Net worth by category."}
+                {settings.netWorthConfigured && netWorth > 0
+                  ? "Your total Net Worth is ready. Allocate it across Needs, Wants, Savings, or custom categories in Settings."
+                  : "Set up your Net worth by account in Settings first, then allocate your total Net Worth across categories."}
               </p>
               <Link
-                href="/settings#net-worth"
+                href={
+                  settings.netWorthConfigured && netWorth > 0
+                    ? "/settings#net-worth-categories"
+                    : "/settings#net-worth"
+                }
                 className="ledger-btn-primary mt-4 text-xs"
               >
                 <Settings className="h-4 w-4" />
-                Set up in Settings
+                {settings.netWorthConfigured && netWorth > 0
+                  ? "Allocate in Settings"
+                  : "Set up in Settings"}
               </Link>
             </div>
           ) : (
@@ -819,20 +795,22 @@ export function DashboardView() {
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
-                      data={activeCategorySlices}
+                      data={categoryAllocationBreakdown.slices}
                       dataKey="amount"
                       nameKey="category"
                       innerRadius={56}
                       outerRadius={84}
                       paddingAngle={2}
                     >
-                      {activeCategorySlices.map((slice, idx) => (
+                      {categoryAllocationBreakdown.slices.map((slice, idx) => (
                         <Cell
-                          key={slice.category}
+                          key={slice.id}
                           fill={
-                            activeCategoryColors[
-                              idx % activeCategoryColors.length
-                            ]
+                            slice.isUnallocated
+                              ? "#CBD5E1"
+                              : CATEGORY_DONUT_COLORS[
+                                  idx % CATEGORY_DONUT_COLORS.length
+                                ]
                           }
                         />
                       ))}
@@ -850,25 +828,32 @@ export function DashboardView() {
               </div>
 
               <ul
-                aria-label="Net worth category breakdown"
+                aria-label="Net worth category allocation breakdown"
                 className="space-y-2.5 text-xs"
               >
-                {activeCategorySlices.map((slice, idx) => (
+                {categoryAllocationBreakdown.slices.map((slice, idx) => (
                   <li
-                    key={slice.category}
+                    key={slice.id}
                     className="flex items-center justify-between gap-2"
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <span
                         className="h-2.5 w-2.5 shrink-0 rounded-full"
                         style={{
-                          backgroundColor:
-                            activeCategoryColors[
-                              idx % activeCategoryColors.length
-                            ],
+                          backgroundColor: slice.isUnallocated
+                            ? "#CBD5E1"
+                            : CATEGORY_DONUT_COLORS[
+                                idx % CATEGORY_DONUT_COLORS.length
+                              ],
                         }}
                       />
-                      <span className="truncate font-medium text-[#111827]">
+                      <span
+                        className={`truncate font-medium ${
+                          slice.isUnallocated
+                            ? "text-[#6B7280]"
+                            : "text-[#111827]"
+                        }`}
+                      >
                         {slice.category}
                       </span>
                     </span>

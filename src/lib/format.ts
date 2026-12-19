@@ -1,8 +1,7 @@
 import {
-  ASSET_CATEGORIES,
   CURRENCY_OPTIONS,
-  LIABILITY_CATEGORIES,
   type CurrencyCode,
+  type NetWorthCategoryAllocation,
   type NetWorthItem,
   type PeriodKey,
   type TransactionRecord,
@@ -419,8 +418,21 @@ export interface NetWorthBreakdown {
   netWorth: number;
   assetsByAccount: NetWorthCategorySlice[];
   liabilitiesByAccount: NetWorthCategorySlice[];
-  assetsByCategory: NetWorthCategorySlice[];
-  liabilitiesByCategory: NetWorthCategorySlice[];
+}
+
+export interface NetWorthAllocationSlice {
+  id: string;
+  category: string;
+  amount: number;
+  percentage: number;
+  isUnallocated?: boolean;
+}
+
+export interface NetWorthCategoryAllocationSummary {
+  allocatedTotal: number;
+  remaining: number;
+  overAllocatedBy: number;
+  slices: NetWorthAllocationSlice[];
 }
 
 export function resolveNetWorthItemAccount(item: NetWorthItem): string {
@@ -431,64 +443,11 @@ export function resolveNetWorthItemAccount(item: NetWorthItem): string {
   return item.name?.trim() || "Unassigned";
 }
 
-export function resolveNetWorthItemCategory(item: NetWorthItem): string {
-  const explicit = item.netWorthCategory?.trim();
-  if (explicit) return explicit;
-
-  const fallbackPool =
-    item.type === "liability" ? LIABILITY_CATEGORIES : ASSET_CATEGORIES;
-  const rawCat = item.category?.trim() || "";
-  const matched = fallbackPool.find(
-    (c) => c.toLowerCase() === rawCat.toLowerCase()
-  );
-  if (matched) return matched;
-
-  const lower = `${rawCat} ${item.name ?? ""}`.toLowerCase();
-  if (item.type === "liability") {
-    if (lower.includes("card") || lower.includes("visa") || lower.includes("master")) {
-      return "Credit Card";
-    }
-    if (lower.includes("loan") || lower.includes("kpr") || lower.includes("cicilan")) {
-      return "Loans & Installments";
-    }
-    return "Other Liabilities";
-  }
-
-  if (
-    lower.includes("want") ||
-    lower.includes("fun") ||
-    lower.includes("lifestyle") ||
-    lower.includes("hiburan") ||
-    lower.includes("jajan")
-  ) {
-    return "Wants";
-  }
-  if (
-    lower.includes("sav") ||
-    lower.includes("tabung") ||
-    lower.includes("darurat") ||
-    lower.includes("emergency") ||
-    lower.includes("invest") ||
-    lower.includes("deposito") ||
-    lower.includes("saham") ||
-    lower.includes("reksa") ||
-    lower.includes("bibit") ||
-    lower.includes("gold") ||
-    lower.includes("emas") ||
-    lower.includes("crypto")
-  ) {
-    return "Savings";
-  }
-  return "Needs";
-}
-
 export function computeNetWorthBreakdown(
   items: NetWorthItem[]
 ): NetWorthBreakdown {
   const assetAccounts = new Map<string, { amount: number; count: number }>();
   const liabilityAccounts = new Map<string, { amount: number; count: number }>();
-  const assetCategories = new Map<string, { amount: number; count: number }>();
-  const liabilityCategories = new Map<string, { amount: number; count: number }>();
   let assetsTotal = 0;
   let liabilitiesTotal = 0;
 
@@ -507,16 +466,13 @@ export function computeNetWorthBreakdown(
     const amt = Number(item.amount);
     if (!Number.isFinite(amt) || amt < 0) continue;
     const accKey = resolveNetWorthItemAccount(item);
-    const catKey = resolveNetWorthItemCategory(item);
 
     if (item.type === "liability") {
       liabilitiesTotal += amt;
       addTo(liabilityAccounts, accKey, amt);
-      addTo(liabilityCategories, catKey, amt);
     } else {
       assetsTotal += amt;
       addTo(assetAccounts, accKey, amt);
-      addTo(assetCategories, catKey, amt);
     }
   }
 
@@ -544,7 +500,76 @@ export function computeNetWorthBreakdown(
     netWorth: Math.round((roundedAssets - roundedLiabilities) * 100) / 100,
     assetsByAccount: toSlices(assetAccounts, roundedAssets),
     liabilitiesByAccount: toSlices(liabilityAccounts, roundedLiabilities),
-    assetsByCategory: toSlices(assetCategories, roundedAssets),
-    liabilitiesByCategory: toSlices(liabilityCategories, roundedLiabilities),
+  };
+}
+
+export function computeNetWorthCategoryAllocationBreakdown(
+  allocations: NetWorthCategoryAllocation[],
+  netWorth: number
+): NetWorthCategoryAllocationSummary {
+  const safeNetWorth = Number.isFinite(netWorth)
+    ? Math.round(netWorth * 100) / 100
+    : 0;
+  const clean = allocations
+    .map((item) => ({
+      id: item.id,
+      category: item.category.trim(),
+      amount:
+        Number.isFinite(item.amount) && item.amount >= 0
+          ? Math.round(item.amount * 100) / 100
+          : 0,
+    }))
+    .filter((item) => item.category.length > 0);
+
+  const allocatedTotal =
+    Math.round(clean.reduce((acc, item) => acc + item.amount, 0) * 100) / 100;
+  const remaining = Math.round((safeNetWorth - allocatedTotal) * 100) / 100;
+  const overAllocatedBy =
+    safeNetWorth > 0
+      ? Math.max(0, Math.round((allocatedTotal - safeNetWorth) * 100) / 100)
+      : allocatedTotal;
+
+  if (allocatedTotal <= 0) {
+    return {
+      allocatedTotal: 0,
+      remaining,
+      overAllocatedBy: 0,
+      slices: [],
+    };
+  }
+
+  const denominator =
+    safeNetWorth > 0 && allocatedTotal <= safeNetWorth
+      ? safeNetWorth
+      : allocatedTotal;
+
+  const slices: NetWorthAllocationSlice[] = clean
+    .filter((item) => item.amount > 0)
+    .map((item) => ({
+      id: item.id,
+      category: item.category,
+      amount: item.amount,
+      percentage:
+        denominator > 0
+          ? Math.round((item.amount / denominator) * 1000) / 10
+          : 0,
+    }))
+    .sort((a, b) => b.amount - a.amount);
+
+  if (safeNetWorth > 0 && remaining > 0.005) {
+    slices.push({
+      id: "unallocated",
+      category: "Unallocated",
+      amount: remaining,
+      percentage: Math.round((remaining / safeNetWorth) * 1000) / 10,
+      isUnallocated: true,
+    });
+  }
+
+  return {
+    allocatedTotal,
+    remaining,
+    overAllocatedBy,
+    slices,
   };
 }

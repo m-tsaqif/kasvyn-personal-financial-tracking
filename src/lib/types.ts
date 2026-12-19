@@ -27,16 +27,10 @@ export const STARTER_ACCOUNTS: string[] = [
   "Cash",
 ];
 
-export const ASSET_CATEGORIES: string[] = [
+export const DEFAULT_NET_WORTH_CATEGORIES: string[] = [
   "Needs",
   "Wants",
   "Savings",
-];
-
-export const LIABILITY_CATEGORIES: string[] = [
-  "Credit Card",
-  "Loans & Installments",
-  "Other Liabilities",
 ];
 
 export type NetWorthItemType = "asset" | "liability";
@@ -45,11 +39,24 @@ export interface NetWorthItem {
   id: string;
   name: string;
   type: NetWorthItemType;
-  category: string; // Legacy / account fallback
+  category: string; // Managed account name (legacy key)
   account?: string | null; // Managed account name (e.g. Cash, BCA)
-  netWorthCategory?: string | null; // Net worth category (default: Needs, Wants, Savings; customizable)
   amount: number;
   note?: string | null;
+}
+
+export interface NetWorthCategoryAllocation {
+  id: string;
+  category: string;
+  amount: number;
+}
+
+export function buildDefaultNetWorthCategoryAllocations(): NetWorthCategoryAllocation[] {
+  return DEFAULT_NET_WORTH_CATEGORIES.map((category) => ({
+    id: `nw-cat-${category.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+    category,
+    amount: 0,
+  }));
 }
 
 export const PERIOD_KEYS = [
@@ -233,8 +240,7 @@ export interface KasvynSettings {
   liabilitiesTotal: number;
   netWorthConfigured: boolean;
   netWorthItems: NetWorthItem[];
-  netWorthAssetCategories: string[];
-  netWorthLiabilityCategories: string[];
+  netWorthCategoryAllocations: NetWorthCategoryAllocation[];
   selectedPeriod: PeriodKey;
   currency: CurrencyCode;
   timezone: string;
@@ -269,8 +275,7 @@ export interface PreferencesUpdatePayload {
   liabilitiesTotal?: number;
   netWorthConfigured?: boolean;
   netWorthItems?: NetWorthItem[];
-  netWorthAssetCategories?: string[];
-  netWorthLiabilityCategories?: string[];
+  netWorthCategoryAllocations?: NetWorthCategoryAllocation[];
   selectedPeriod?: PeriodKey;
   currency?: CurrencyCode;
   timezone?: string;

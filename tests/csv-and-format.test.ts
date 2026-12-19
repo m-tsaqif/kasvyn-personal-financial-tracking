@@ -7,17 +7,21 @@ import {
 } from "../src/lib/csv-parser";
 import {
   computeNetWorthBreakdown,
+  computeNetWorthCategoryAllocationBreakdown,
   computePeriodMetrics,
   formatCurrency,
   getPeriodDateRange,
   resolveNetWorthItemAccount,
-  resolveNetWorthItemCategory,
 } from "../src/lib/format";
 import {
   isAllowedInternalNavigation,
   validatePackagingAppUrl,
 } from "../src/lib/packaging";
-import { STARTER_CATEGORIES, type TransactionRecord } from "../src/lib/types";
+import {
+  STARTER_CATEGORIES,
+  buildDefaultNetWorthCategoryAllocations,
+  type TransactionRecord,
+} from "../src/lib/types";
 
 describe("csv-parser", () => {
   it("parses localized numbers and ISO/regional dates cleanly", () => {
@@ -107,7 +111,7 @@ describe("format & period math", () => {
     expect(formatCurrency(150000, "IDR")).toContain("150.000");
   });
 
-  it("groups itemized net worth entries cleanly by both managed account and category", () => {
+  it("groups Step 1 net worth entries cleanly by managed account", () => {
     const breakdown = computeNetWorthBreakdown([
       {
         id: "1",
@@ -115,7 +119,6 @@ describe("format & period math", () => {
         type: "asset",
         category: "Cash",
         account: "Cash",
-        netWorthCategory: "Needs",
         amount: 2000000,
       },
       {
@@ -124,17 +127,14 @@ describe("format & period math", () => {
         type: "asset",
         category: "BCA",
         account: "BCA",
-        netWorthCategory: "Savings",
         amount: 6000000,
       },
       {
         id: "3",
-        name: "Emergency Fund",
+        name: "Emergency Bank",
         type: "asset",
-        category: "Mandiri",
-        account: "Mandiri",
-        netWorthCategory: "Savings",
-        amount: 2000000,
+        category: "BCA",
+        amount: 2000000, // legacy item without explicit account field
       },
       {
         id: "4",
@@ -142,87 +142,92 @@ describe("format & period math", () => {
         type: "liability",
         category: "BCA Card",
         account: "BCA Card",
-        netWorthCategory: "Credit Card",
         amount: 1500000,
       },
     ]);
 
+    expect(resolveNetWorthItemAccount({
+      id: "3",
+      name: "Emergency Bank",
+      type: "asset",
+      category: "BCA",
+      amount: 2000000,
+    })).toBe("BCA");
     expect(breakdown.assetsTotal).toBe(10000000);
     expect(breakdown.liabilitiesTotal).toBe(1500000);
     expect(breakdown.netWorth).toBe(8500000);
     expect(breakdown.assetsByAccount).toEqual([
-      { category: "BCA", amount: 6000000, percentage: 60, count: 1 },
+      { category: "BCA", amount: 8000000, percentage: 80, count: 2 },
       { category: "Cash", amount: 2000000, percentage: 20, count: 1 },
-      { category: "Mandiri", amount: 2000000, percentage: 20, count: 1 },
     ]);
     expect(breakdown.liabilitiesByAccount).toEqual([
       { category: "BCA Card", amount: 1500000, percentage: 100, count: 1 },
     ]);
-    expect(breakdown.assetsByCategory).toEqual([
-      { category: "Savings", amount: 8000000, percentage: 80, count: 2 },
-      { category: "Needs", amount: 2000000, percentage: 20, count: 1 },
-    ]);
-    expect(breakdown.liabilitiesByCategory).toEqual([
-      { category: "Credit Card", amount: 1500000, percentage: 100, count: 1 },
-    ]);
   });
 
-  it("resolves account and net worth category gracefully for legacy items", () => {
-    const legacyBank = {
-      id: "l1",
-      name: "Daily Account",
-      type: "asset" as const,
-      category: "Bank Jago",
-      amount: 3000000,
-    };
-    const legacyWants = {
-      id: "l2",
-      name: "Lifestyle Wallet",
-      type: "asset" as const,
-      category: "Cash",
-      amount: 1000000,
-    };
-    const legacySavings = {
-      id: "l3",
-      name: "Bibit RDPU",
-      type: "asset" as const,
-      category: "Bibit",
-      amount: 2000000,
-    };
-    const legacyCard = {
-      id: "l4",
-      name: "Visa Card",
-      type: "liability" as const,
-      category: "BCA Visa",
-      amount: 500000,
-    };
-
-    expect(resolveNetWorthItemAccount(legacyBank)).toBe("Bank Jago");
-    expect(resolveNetWorthItemCategory(legacyBank)).toBe("Needs");
-    expect(resolveNetWorthItemCategory(legacyWants)).toBe("Wants");
-    expect(resolveNetWorthItemCategory(legacySavings)).toBe("Savings");
-    expect(resolveNetWorthItemAccount(legacyCard)).toBe("BCA Visa");
-    expect(resolveNetWorthItemCategory(legacyCard)).toBe("Credit Card");
-
-    const breakdown = computeNetWorthBreakdown([
-      legacyBank,
-      legacyWants,
-      legacySavings,
-      legacyCard,
-    ]);
-    expect(breakdown.assetsTotal).toBe(6000000);
-    expect(breakdown.liabilitiesTotal).toBe(500000);
-    expect(breakdown.netWorth).toBe(5500000);
-    expect(breakdown.assetsByAccount.map((s) => s.category)).toEqual([
-      "Bank Jago",
-      "Bibit",
-      "Cash",
-    ]);
-    expect(breakdown.assetsByCategory.map((s) => s.category)).toEqual([
+  it("allocates Step 2 total net worth across Needs, Wants, Savings and custom categories", () => {
+    const defaults = buildDefaultNetWorthCategoryAllocations();
+    expect(defaults.map((d) => d.category)).toEqual([
       "Needs",
-      "Savings",
       "Wants",
+      "Savings",
     ]);
+    expect(defaults.every((d) => d.amount === 0)).toBe(true);
+
+    // Full 100% allocation across default + custom category
+    const full = computeNetWorthCategoryAllocationBreakdown(
+      [
+        { id: "1", category: "Needs", amount: 5000000 },
+        { id: "2", category: "Wants", amount: 2000000 },
+        { id: "3", category: "Savings", amount: 2000000 },
+        { id: "4", category: "Investments", amount: 1000000 },
+      ],
+      10000000
+    );
+    expect(full.allocatedTotal).toBe(10000000);
+    expect(full.remaining).toBe(0);
+    expect(full.overAllocatedBy).toBe(0);
+    expect(full.slices).toEqual([
+      { id: "1", category: "Needs", amount: 5000000, percentage: 50 },
+      { id: "2", category: "Wants", amount: 2000000, percentage: 20 },
+      { id: "3", category: "Savings", amount: 2000000, percentage: 20 },
+      { id: "4", category: "Investments", amount: 1000000, percentage: 10 },
+    ]);
+
+    // Partial allocation appends an Unallocated slice
+    const partial = computeNetWorthCategoryAllocationBreakdown(
+      [
+        { id: "1", category: "Needs", amount: 5000000 },
+        { id: "2", category: "Wants", amount: 0 },
+        { id: "3", category: "Savings", amount: 3000000 },
+      ],
+      10000000
+    );
+    expect(partial.allocatedTotal).toBe(8000000);
+    expect(partial.remaining).toBe(2000000);
+    expect(partial.overAllocatedBy).toBe(0);
+    expect(partial.slices).toEqual([
+      { id: "1", category: "Needs", amount: 5000000, percentage: 50 },
+      { id: "3", category: "Savings", amount: 3000000, percentage: 30 },
+      {
+        id: "unallocated",
+        category: "Unallocated",
+        amount: 2000000,
+        percentage: 20,
+        isUnallocated: true,
+      },
+    ]);
+
+    // Over-allocated total is flagged clearly
+    const over = computeNetWorthCategoryAllocationBreakdown(
+      [
+        { id: "1", category: "Needs", amount: 6000000 },
+        { id: "2", category: "Savings", amount: 6000000 },
+      ],
+      10000000
+    );
+    expect(over.overAllocatedBy).toBe(2000000);
+    expect(over.slices.every((s) => !s.isUnallocated)).toBe(true);
   });
 });
 

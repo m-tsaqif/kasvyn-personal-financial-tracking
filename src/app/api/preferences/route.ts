@@ -18,6 +18,7 @@ import {
   type BudgetItem,
   type Cadence,
   type GoalItem,
+  type NetWorthCategoryAllocation,
   type NetWorthItem,
   type PreferencesUpdatePayload,
   type RecurringItem,
@@ -230,13 +231,6 @@ export async function PUT(request: Request) {
             : typeof item?.category === "string" && item.category.trim()
               ? item.category.trim()
               : name;
-        const netWorthCategory =
-          typeof item?.netWorthCategory === "string" &&
-          item.netWorthCategory.trim()
-            ? item.netWorthCategory.trim()
-            : type === "liability"
-              ? "Other Liabilities"
-              : "Needs";
         const amount = Number(item?.amount);
 
         if (!name || !type || !Number.isFinite(amount) || amount < 0) {
@@ -262,7 +256,6 @@ export async function PUT(request: Request) {
           type,
           category: account,
           account,
-          netWorthCategory,
           amount: rounded,
           note:
             typeof item.note === "string" && item.note.trim()
@@ -283,26 +276,41 @@ export async function PUT(request: Request) {
       }
     }
 
-    if (body.netWorthAssetCategories !== undefined) {
-      if (!Array.isArray(body.netWorthAssetCategories)) {
+    if (body.netWorthCategoryAllocations !== undefined) {
+      if (!Array.isArray(body.netWorthCategoryAllocations)) {
         return NextResponse.json(
-          { error: "netWorthAssetCategories must be an array." },
+          { error: "netWorthCategoryAllocations must be an array." },
           { status: 400 }
         );
       }
-      settingsUpdates.netWorthAssetCategories =
-        normalizeStringListCaseInsensitive(body.netWorthAssetCategories);
-    }
-
-    if (body.netWorthLiabilityCategories !== undefined) {
-      if (!Array.isArray(body.netWorthLiabilityCategories)) {
-        return NextResponse.json(
-          { error: "netWorthLiabilityCategories must be an array." },
-          { status: 400 }
-        );
+      const cleanAllocations: NetWorthCategoryAllocation[] = [];
+      const seenCats = new Set<string>();
+      for (const item of body.netWorthCategoryAllocations) {
+        const category =
+          typeof item?.category === "string" ? item.category.trim() : "";
+        const amount = Number(item?.amount ?? 0);
+        if (!category || !Number.isFinite(amount) || amount < 0) {
+          return NextResponse.json(
+            {
+              error:
+                "Each net worth category allocation needs a category name and non-negative amount.",
+            },
+            { status: 400 }
+          );
+        }
+        const key = category.toLowerCase();
+        if (seenCats.has(key)) continue;
+        seenCats.add(key);
+        cleanAllocations.push({
+          id:
+            typeof item.id === "string" && item.id.trim()
+              ? item.id.trim()
+              : crypto.randomUUID(),
+          category,
+          amount: Math.round(amount * 100) / 100,
+        });
       }
-      settingsUpdates.netWorthLiabilityCategories =
-        normalizeStringListCaseInsensitive(body.netWorthLiabilityCategories);
+      settingsUpdates.netWorthCategoryAllocations = cleanAllocations;
     }
 
     if (body.assetsTotal !== undefined) {
