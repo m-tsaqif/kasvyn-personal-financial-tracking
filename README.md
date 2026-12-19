@@ -98,9 +98,45 @@ Open `http://localhost:3000` and sign in with your owner email and password.
 ### Option A: Zero-Install Cloud Build via GitHub Actions (Recommended)
 1. In your GitHub repo, open **Settings → Secrets and variables → Actions** and add:
    - `KASVYN_APP_URL` = your live Vercel URL (e.g. `https://your-kasvyn.vercel.app`)
-   - *(Optional for signed release APK)* `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`
+   - *(Optional, recommended for signed release APK)* `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` — see instructions below.
 2. Open **Actions → Build Kasvyn Apps (Windows .exe & Android .apk) → Run workflow**.
-3. Download **`kasvyn-windows-exe`** (`Kasvyn-Setup.exe` & `Kasvyn-Portable.exe`) and **`kasvyn-android-apk`** (`Kasvyn-Android.apk`) directly from the workflow artifacts!
+3. Download **`kasvyn-windows-exe`** (`Kasvyn-Setup.exe` & `Kasvyn-Portable.exe`) and **`kasvyn-android-apk`** (`Kasvyn-Android.apk`) directly from the workflow artifacts.
+
+#### Generating Android Release Keystore Secrets (Signed Release APK)
+Using a release keystore signs `Kasvyn-Android.apk` with Android APK Signature Scheme v2/v3 so future versions can update in place without uninstalling.
+
+1. **Generate a keystore outside the Git repository** (requires JDK 17/21 `keytool`):
+   - **Windows (PowerShell):**
+     ```powershell
+     & "C:\Program Files\Java\jdk-21\bin\keytool.exe" -genkeypair -v -keystore "$HOME\kasvyn-release.jks" -keyalg RSA -keysize 2048 -validity 10000 -alias kasvyn
+     ```
+   - **macOS / Linux:**
+     ```bash
+     keytool -genkeypair -v -keystore "$HOME/kasvyn-release.jks" -keyalg RSA -keysize 2048 -validity 10000 -alias kasvyn
+     ```
+   Enter a strong keystore password, fill in the certificate prompts, type `yes`, and press **Enter** to reuse the same password for the key.
+
+2. **Encode the keystore to Base64** (copying directly to clipboard):
+   - **Windows (PowerShell):**
+     ```powershell
+     [Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\kasvyn-release.jks")) | Set-Clipboard
+     ```
+   - **macOS:**
+     ```bash
+     base64 -i "$HOME/kasvyn-release.jks" | tr -d '\n' | pbcopy
+     ```
+   - **Linux:**
+     ```bash
+     base64 -w 0 "$HOME/kasvyn-release.jks"
+     ```
+
+3. **Add the 4 secrets in GitHub** (**Settings → Secrets and variables → Actions → New repository secret**):
+   - `ANDROID_KEYSTORE_BASE64` = the Base64 string from step 2
+   - `ANDROID_KEYSTORE_PASSWORD` = your keystore password from step 1
+   - `ANDROID_KEY_ALIAS` = `kasvyn`
+   - `ANDROID_KEY_PASSWORD` = your key password (same as `ANDROID_KEYSTORE_PASSWORD` if you pressed Enter)
+
+> **Keep a private backup** of `kasvyn-release.jks` and its password in a password manager — **never commit `.jks` or `.keystore` files to Git**.
 
 ### Option B: Build Windows `.exe` Locally
 ```bash
