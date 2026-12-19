@@ -15,6 +15,9 @@ interface ModalProps {
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+const FORM_FIELD_SELECTOR =
+  'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])';
+
 export function Modal({
   open,
   onClose,
@@ -26,18 +29,26 @@ export function Modal({
   const titleId = useId();
   const descId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
     previousFocusRef.current = document.activeElement as HTMLElement | null;
 
-    const dialog = dialogRef.current;
-    const focusables = dialog?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
-    if (focusables && focusables.length > 0) {
-      focusables[0].focus();
+    // Focus the first form field inside the modal body on initial open, or the dialog container
+    const firstField = bodyRef.current?.querySelector<HTMLElement>(
+      FORM_FIELD_SELECTOR
+    );
+    if (firstField) {
+      firstField.focus();
     } else {
-      dialog?.focus();
+      dialogRef.current?.focus();
     }
 
     const prevOverflow = document.body.style.overflow;
@@ -46,7 +57,7 @@ export function Modal({
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key === "Tab" && dialogRef.current) {
@@ -74,7 +85,7 @@ export function Modal({
       document.body.style.overflow = prevOverflow;
       previousFocusRef.current?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -82,7 +93,7 @@ export function Modal({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/45 p-3 sm:p-5 backdrop-blur-[2px]"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) onCloseRef.current();
       }}
     >
       <div
@@ -110,7 +121,7 @@ export function Modal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => onCloseRef.current()}
             aria-label="Close dialog"
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] text-[#4B5563] transition hover:bg-[#F3F4F6] hover:text-[#111827]"
           >
@@ -118,7 +129,9 @@ export function Modal({
           </button>
         </div>
 
-        <div className="overflow-y-auto px-5 py-4">{children}</div>
+        <div ref={bodyRef} className="overflow-y-auto px-5 py-4">
+          {children}
+        </div>
       </div>
     </div>
   );
