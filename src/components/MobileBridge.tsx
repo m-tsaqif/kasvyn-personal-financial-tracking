@@ -2,6 +2,10 @@
 
 import { useEffect } from "react";
 
+interface ListenerHandle {
+  remove?: () => void | Promise<void>;
+}
+
 interface CapacitorGlobal {
   isNativePlatform?: () => boolean;
   Plugins?: {
@@ -9,42 +13,79 @@ interface CapacitorGlobal {
       addListener?: (
         event: string,
         cb: (data: { canGoBack?: boolean }) => void
-      ) => Promise<{ remove: () => void }>;
+      ) => ListenerHandle | Promise<ListenerHandle> | undefined;
       exitApp?: () => void;
     };
     StatusBar?: {
-      setStyle?: (opts: { style: string }) => Promise<void>;
-      setBackgroundColor?: (opts: { color: string }) => Promise<void>;
+      setStyle?: (opts: { style: string }) => unknown;
+      setBackgroundColor?: (opts: { color: string }) => unknown;
     };
   };
 }
 
 export function MobileBridge() {
   useEffect(() => {
-    const cap = (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor;
-    if (!cap?.isNativePlatform?.()) return;
+    let active = true;
+    let handle: ListenerHandle | null = null;
 
-    // Style native Android status bar to harmonize with Kasvyn top bar
-    cap.Plugins?.StatusBar?.setBackgroundColor?.({ color: "#FFFFFF" }).catch(
-      () => {}
-    );
-    cap.Plugins?.StatusBar?.setStyle?.({ style: "LIGHT" }).catch(() => {});
+    try {
+      const cap = (window as unknown as { Capacitor?: CapacitorGlobal })
+        .Capacitor;
+      if (!cap || typeof cap.isNativePlatform !== "function") return;
+      if (!cap.isNativePlatform()) return;
 
-    let handle: { remove: () => void } | null = null;
-    cap.Plugins?.App?.addListener?.("backButton", ({ canGoBack }) => {
-      if (canGoBack && window.history.length > 1) {
-        window.history.back();
-      } else {
-        cap.Plugins?.App?.exitApp?.();
+      // Style native Android status bar safely (handles both sync & async plugin returns)
+      const statusBar = cap.Plugins?.StatusBar;
+      if (statusBar && typeof statusBar.setBackgroundColor === "function") {
+        Promise.resolve(
+          statusBar.setBackgroundColor({ color: "#FFFFFF" })
+        ).catch(() => {});
       }
-    })
-      .then((h) => {
-        handle = h;
-      })
-      .catch(() => {});
+      if (statusBar && typeof statusBar.setStyle === "function") {
+        Promise.resolve(statusBar.setStyle({ style: "LIGHT" })).catch(() => {});
+      }
+
+      const appPlugin = cap.Plugins?.App;
+      if (appPlugin && typeof appPlugin.addListener === "function") {
+        const result = appPlugin.addListener("backButton", (data) => {
+          try {
+            if (data?.canGoBack && window.history.length > 1) {
+              window.history.back();
+            } else if (typeof appPlugin.exitApp === "function") {
+              appPlugin.exitApp();
+            }
+          } catch {
+            // ignore navigation errors
+          }
+        });
+
+        Promise.resolve(result)
+          .then((resolved) => {
+            if (!active) {
+              try {
+                resolved?.remove?.();
+              } catch {
+                // ignore
+              }
+              return;
+            }
+            if (resolved && typeof resolved.remove === "function") {
+              handle = resolved;
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // Never crash the web UI if a native Capacitor bridge call fails
+    }
 
     return () => {
-      handle?.remove();
+      active = false;
+      try {
+        handle?.remove?.();
+      } catch {
+        // ignore
+      }
     };
   }, []);
 
