@@ -105,10 +105,10 @@ jobs:
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
             ./gradlew assembleRelease \
-              -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
-              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
-              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+              -PKASVYN_STORE_FILE="$(pwd)/app/release.keystore" \
+              -PKASVYN_STORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD" \
+              -PKASVYN_KEY_ALIAS="$ANDROID_KEY_ALIAS" \
+              -PKASVYN_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
             cp app/build/outputs/apk/release/app-release.apk ../../Kasvyn-Android.apk
           else
             ./gradlew assembleDebug

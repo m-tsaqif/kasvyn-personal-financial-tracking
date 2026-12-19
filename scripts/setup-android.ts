@@ -73,6 +73,39 @@ public class MainActivity extends BridgeActivity {
   console.log("Configured persistent WebView CookieManager in MainActivity.java");
 }
 
+function patchAndroidBuildGradleForReleaseSigning() {
+  const gradlePath = path.join(ANDROID_DIR, "app", "build.gradle");
+  if (!fs.existsSync(gradlePath)) return;
+
+  let content = fs.readFileSync(gradlePath, "utf-8");
+  if (content.includes("KASVYN_STORE_FILE")) return;
+
+  const signingBlock = `    signingConfigs {
+        release {
+            if (project.hasProperty('KASVYN_STORE_FILE')) {
+                storeFile file(project.property('KASVYN_STORE_FILE'))
+                storePassword project.property('KASVYN_STORE_PASSWORD')
+                keyAlias project.property('KASVYN_KEY_ALIAS')
+                keyPassword project.property('KASVYN_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (project.hasProperty('KASVYN_STORE_FILE')) {
+                signingConfig signingConfigs.release
+            }`;
+
+  const updated = content.replace(
+    /buildTypes\s*\{\s*release\s*\{/,
+    signingBlock
+  );
+  if (updated !== content) {
+    fs.writeFileSync(gradlePath, updated, "utf-8");
+    console.log("Configured release signingConfigs in android/app/build.gradle");
+  }
+}
+
 function copyKasvynIconsToAndroidRes() {
   const srcIcon = path.join(MOBILE_DIR, "assets", "icon.png");
   if (!fs.existsSync(srcIcon)) return;
@@ -121,6 +154,7 @@ function main() {
 
   run("npx cap sync android", MOBILE_DIR);
   patchAndroidMainActivityForPersistentCookies();
+  patchAndroidBuildGradleForReleaseSigning();
   copyKasvynIconsToAndroidRes();
 
   if (args.has("--build")) {
